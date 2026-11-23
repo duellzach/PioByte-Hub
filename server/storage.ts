@@ -1,9 +1,10 @@
 import crypto from "crypto";
 import { db } from "./db";
 import { hashPassword } from "./security";
-import { users, projects, tasks, notifications, announcements, generalTasks, timeEntries, timeEntryAudit, timeEntryTaskSegments, scoutEvents, pitScouts, matchScouts, competitionAssignments, eventInfo, competitionCheckins, competitionCheckinAudit, fullscreenAlerts, teamClaims, certifications, userCertifications, certificationRequests, trainerScopes, badgeDefinitions, userBadges, calendarEvents, calendarEventAudit, resources, matchExceptions, teamSettings, guestTokens, calendarFeedTokens, recurringTaskTemplates, eventSignups, eventShifts, eventSignupShifts, fundraisingEntries, seasons, scoutingTemplates, requirementChecklistItems, userChecklistCompletions } from "../shared/schema";
+import { users, projects, tasks, notifications, announcements, generalTasks, timeEntries, timeEntryAudit, timeEntryTaskSegments, scoutEvents, pitScouts, matchScouts, competitionAssignments, eventInfo, competitionCheckins, competitionCheckinAudit, fullscreenAlerts, teamClaims, certifications, userCertifications, certificationRequests, certQuizAttempts, trainerScopes, badgeDefinitions, userBadges, calendarEvents, calendarEventAudit, resources, matchExceptions, teamSettings, guestTokens, calendarFeedTokens, recurringTaskTemplates, eventSignups, eventShifts, eventSignupShifts, fundraisingEntries, seasons, scoutingTemplates, requirementChecklistItems, userChecklistCompletions } from "../shared/schema";
+import { invalidateUserAuth, invalidateGuestAuth } from "./services/authCache";
 import { BUILTIN_TEMPLATES, dataFromLegacyRow, legacyColumnsFromData, removeDuplicatePitPhotoFromData, type ScoutKind } from "../shared/scoutingTemplates";
-import { sameDepartment, newlyEarnedLevelBadges, normalizeLevel, MAX_LEVEL, type EarnedLevelBadge } from "../shared/certifications";
+import { sameDepartment, newlyEarnedLevelBadges, normalizeLevel, MAX_LEVEL, seedPrerequisitesFromLevels, type EarnedLevelBadge } from "../shared/certifications";
 
 /**
  * Normalize a scout write during the seasons/templates transition. If the
@@ -257,12 +258,17 @@ export interface IStorage {
   createCertification(data: InsertCertification): Promise<Certification>;
   updateCertification(id: number, data: Partial<InsertCertification>): Promise<Certification | undefined>;
   deleteCertification(id: number): Promise<void>;
+  seedCertificationPrerequisites(): Promise<number>;
+  recordQuizAttempt(userId: number, certId: number, score: number, total: number, passed: boolean): Promise<void>;
+  getLastQuizAttempt(userId: number, certId: number): Promise<{ passed: boolean; createdAt: Date } | undefined>;
+  getPassedQuizCertIds(userId: number): Promise<number[]>;
+  getTasksRequiringCert(certId: number): Promise<{ id: number; title: string; status: string; projectId: number }[]>;
   getUserCertifications(userId: number): Promise<any[]>;
   grantCertification(userId: number, certId: number, grantedBy: number): Promise<UserCertification>;
   revokeCertification(userId: number, certId: number): Promise<void>;
   getCertifiedUsers(certId: number): Promise<any[]>;
   getTrainersForCert(certId: number): Promise<any[]>;
-  createCertRequest(userId: number, certId: number): Promise<CertificationRequest>;
+  createCertRequest(userId: number, certId: number, evidence?: string | null): Promise<CertificationRequest>;
   getCertRequests(filters: { userId?: number; statuses?: string[]; scope?: { bypass: boolean; scopes: { department: string | null; maxLevel: number }[] } }): Promise<any[]>;
   getCertRequestDetail(requestId: number): Promise<any | undefined>;
   claimCertRequest(requestId: number, trainerId: number): Promise<CertificationRequest | undefined>;
@@ -293,6 +299,11 @@ export interface IStorage {
   ensureCalendarCommentsColumn(): Promise<void>;
   ensureRecurrenceDaysColumn(): Promise<void>;
   ensureBacklogStatusDefault(): Promise<void>;
+  ensureGeneralTaskLeadershipColumn(): Promise<void>;
+  ensureTokenVersionColumn(): Promise<void>;
+  repairTimeEntryStatuses(): Promise<number>;
+  ensurePerformanceIndexes(): Promise<void>;
+  seedLeadershipDefaults(): Promise<void>;
   addCalendarEventComment(eventId: number, userId: number, text: string): Promise<CalendarEvent | undefined>;
   deleteCalendarEventComment(eventId: number, commentId: string): Promise<CalendarEvent | undefined>;
   migrateCalendarTypes(): Promise<void>;
@@ -369,6 +380,7 @@ export class DatabaseStorage implements IStorage {
   async updateUser(id: number, user: Partial<InsertUser>): Promise<User | undefined> {
     const sanitized = sanitizeUser(user);
     const [updated] = await db.update(users).set(sanitized).where(eq(users.id, id)).returning();
+    invalidateUserAuth(id);
     return updated;
   }
 
@@ -403,6 +415,7 @@ export class DatabaseStorage implements IStorage {
 
   async deleteUser(id: number): Promise<void> {
     await db.delete(users).where(eq(users.id, id));
+    invalidateUserAuth(id);
   }
 
   async userHasAuthoredTaskEntries(id: number): Promise<boolean> {
@@ -541,6 +554,50 @@ export class DatabaseStorage implements IStorage {
     delete sanitized.id;
     const [updated] = await db.update(tasks).set(sanitized).where(eq(tasks.id, id)).returning();
     return updated;
+  }
+
+  /**
+   * Read-modify-write a task under a row lock. Comments and history are JSONB
+   * arrays merged in application code; without the lock, two people commenting
+   * at once both read the same array and the second write drops the first
+   * comment. `build` returns the patch (or null to abort with no write).
+   */
+  async updateTaskLocked(id: number, build: (existing: Task) => Promise<Partial<InsertTask> | null> | Partial<InsertTask> | null): Promise<Task | undefined> {
+    return db.transaction(async (tx) => {
+      const [row] = await tx.select().from(tasks).where(eq(tasks.id, id)).for("update");
+      if (!row) return undefined;
+      const existing = { ...row, successCriteria: migrateSuccessCriteria(row.successCriteria as any) } as Task;
+      const patch = await build(existing);
+      if (!patch) return existing;
+      const sanitized = sanitizeTask(patch);
+      delete sanitized.id;
+      const [updated] = await tx.update(tasks).set(sanitized).where(eq(tasks.id, id)).returning();
+      return updated;
+    });
+  }
+
+  async getAnnouncement(id: number): Promise<Announcement | undefined> {
+    const [row] = await db.select().from(announcements).where(eq(announcements.id, id));
+    return row;
+  }
+
+  /** Same row-lock pattern as updateTaskLocked, for announcement comments. */
+  async updateAnnouncementLocked(id: number, build: (existing: Announcement) => Partial<InsertAnnouncement> | null): Promise<Announcement | undefined> {
+    return db.transaction(async (tx) => {
+      const [row] = await tx.select().from(announcements).where(eq(announcements.id, id)).for("update");
+      if (!row) return undefined;
+      const patch = build(row);
+      if (!patch) return row;
+      const sanitized = sanitizeAnnouncement(patch);
+      delete sanitized.id;
+      const [updated] = await tx.update(announcements).set(sanitized).where(eq(announcements.id, id)).returning();
+      return updated;
+    });
+  }
+
+  async getNotification(id: number): Promise<Notification | undefined> {
+    const [row] = await db.select().from(notifications).where(eq(notifications.id, id));
+    return row;
   }
 
   async deleteTask(id: number): Promise<void> {
@@ -1143,6 +1200,7 @@ export class DatabaseStorage implements IStorage {
       actionType: competitionCheckinAudit.actionType,
       previousValues: competitionCheckinAudit.previousValues,
       newValues: competitionCheckinAudit.newValues,
+      notes: competitionCheckinAudit.notes,
       createdAt: competitionCheckinAudit.createdAt,
       actorName: users.name,
     })
@@ -1274,7 +1332,49 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteCertification(id: number): Promise<void> {
-    await db.delete(certifications).where(eq(certifications.id, id));
+    await db.transaction(async (tx) => {
+      await tx.delete(certifications).where(eq(certifications.id, id));
+      // Drop the deleted cert from everyone else's prerequisites. The gate
+      // ignores unknown ids anyway; this keeps the stored lists honest.
+      await tx.execute(sql`
+        UPDATE safety_certifications
+           SET prerequisite_ids = (
+                 SELECT coalesce(jsonb_agg(e), '[]'::jsonb)
+                   FROM jsonb_array_elements(prerequisite_ids) e
+                  WHERE e <> to_jsonb(${id}::int)
+               )
+         WHERE prerequisite_ids @> ${JSON.stringify([id])}::jsonb
+      `);
+    });
+  }
+
+  /**
+   * One-shot: express the old sequential level gate as explicit prerequisites
+   * (see seedPrerequisitesFromLevels), so upgrading unlocks nothing. Coaches
+   * can then prune them into a real dependency graph.
+   */
+  async seedCertificationPrerequisites(): Promise<number> {
+    // Claimed inside the same transaction, so a failure part-way leaves it
+    // unclaimed and the next boot retries — rather than claimed-but-unseeded,
+    // which would leave every higher-level cert open.
+    return db.transaction(async (tx) => {
+      if (!(await this.claimMigrationTx(tx, 'cert-prerequisites-from-levels-v1'))) return 0;
+      const certs = await tx.select({
+        id: certifications.id,
+        department: certifications.department,
+        level: certifications.level,
+        prerequisiteIds: certifications.prerequisiteIds,
+      }).from(certifications);
+      const seeded = seedPrerequisitesFromLevels(certs);
+      let n = 0;
+      for (const [id, prereqs] of seeded) {
+        const c = certs.find(x => x.id === id);
+        if (!c || (c.prerequisiteIds ?? []).length > 0) continue;
+        await tx.update(certifications).set({ prerequisiteIds: prereqs }).where(eq(certifications.id, id));
+        n++;
+      }
+      return n;
+    });
   }
 
   async getUserCertifications(userId: number): Promise<any[]> {
@@ -1490,6 +1590,35 @@ export class DatabaseStorage implements IStorage {
    * its level. A coach-appointed trainer need not hold the certification.
    * Coaches bypass scopes entirely and are unioned in.
    */
+  async recordQuizAttempt(userId: number, certId: number, score: number, total: number, passed: boolean): Promise<void> {
+    await db.insert(certQuizAttempts).values({ userId, certificationId: certId, score, total, passed });
+  }
+
+  async getLastQuizAttempt(userId: number, certId: number): Promise<{ passed: boolean; createdAt: Date } | undefined> {
+    const [row] = await db.select({ passed: certQuizAttempts.passed, createdAt: certQuizAttempts.createdAt })
+      .from(certQuizAttempts)
+      .where(and(eq(certQuizAttempts.userId, userId), eq(certQuizAttempts.certificationId, certId)))
+      .orderBy(desc(certQuizAttempts.createdAt))
+      .limit(1);
+    return row;
+  }
+
+  /** Certs this user has ever passed the quiz for. A pass doesn't expire. */
+  async getPassedQuizCertIds(userId: number): Promise<number[]> {
+    const rows = await db.selectDistinct({ id: certQuizAttempts.certificationId })
+      .from(certQuizAttempts)
+      .where(and(eq(certQuizAttempts.userId, userId), eq(certQuizAttempts.passed, true)));
+    return rows.map(r => r.id);
+  }
+
+  async getTasksRequiringCert(certId: number): Promise<{ id: number; title: string; status: string; projectId: number }[]> {
+    return db.select({ id: tasks.id, title: tasks.title, status: tasks.status, projectId: tasks.projectId })
+      .from(tasks)
+      .where(and(eq(tasks.requiredCertificationId, certId), sql`${tasks.status} <> 'Complete'`))
+      .orderBy(tasks.title)
+      .limit(50);
+  }
+
   async getTrainersForCert(certId: number): Promise<any[]> {
     const [cert] = await db.select({
       department: certifications.department,
@@ -1529,7 +1658,7 @@ export class DatabaseStorage implements IStorage {
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  async createCertRequest(userId: number, certId: number): Promise<CertificationRequest> {
+  async createCertRequest(userId: number, certId: number, evidence: string | null = null): Promise<CertificationRequest> {
     const existing = await db.select().from(certificationRequests).where(
       and(
         eq(certificationRequests.userId, userId),
@@ -1550,6 +1679,7 @@ export class DatabaseStorage implements IStorage {
       userId,
       certificationId: certId,
       status: 'pending',
+      evidence,
       requestedAt: new Date(),
       updatedAt: new Date(),
     }).returning();
@@ -1582,6 +1712,7 @@ export class DatabaseStorage implements IStorage {
       trainerId: certificationRequests.trainerId,
       checklistProgress: certificationRequests.checklistProgress,
       notes: certificationRequests.notes,
+      evidence: certificationRequests.evidence,
       requestedAt: certificationRequests.requestedAt,
       updatedAt: certificationRequests.updatedAt,
       userName: users.name,
@@ -1593,6 +1724,7 @@ export class DatabaseStorage implements IStorage {
       certDepartment: certifications.department,
       certLevel: certifications.level,
       certLinks: certifications.links,
+      certKind: certifications.kind,
     }).from(certificationRequests)
       .innerJoin(users, eq(certificationRequests.userId, users.id))
       .innerJoin(certifications, eq(certificationRequests.certificationId, certifications.id))
@@ -1626,6 +1758,7 @@ export class DatabaseStorage implements IStorage {
         department: r.certDepartment,
         level: r.certLevel,
         links: r.certLinks || [],
+        kind: r.certKind,
       },
     }));
   }
@@ -1641,6 +1774,7 @@ export class DatabaseStorage implements IStorage {
       certName: certifications.name,
       certDepartment: certifications.department,
       certLevel: certifications.level,
+      certKind: certifications.kind,
     }).from(certificationRequests)
       .innerJoin(certifications, eq(certificationRequests.certificationId, certifications.id))
       .where(eq(certificationRequests.id, requestId));
@@ -1889,6 +2023,79 @@ export class DatabaseStorage implements IStorage {
     await db.execute(sql`ALTER TABLE tasks ALTER COLUMN status SET DEFAULT 'Backlog'`);
   }
 
+  /** general_tasks.for_leadership — the "Managing work" defaults (shared/crew.ts). */
+  /**
+   * Bring stale time-entry statuses in line (formerly done row-by-row inside
+   * GET /time-entries on every poll). Idempotent; runs at boot.
+   */
+  async repairTimeEntryStatuses(): Promise<number> {
+    const a = await db.execute(sql`
+      UPDATE time_entries SET status = 'completed'
+      WHERE kind <> 'competition' AND status NOT IN ('rejected', 'completed')
+        AND check_out_at IS NOT NULL AND rounded_minutes IS NOT NULL AND check_out_confirmed_by IS NOT NULL`);
+    const b = await db.execute(sql`
+      UPDATE time_entries SET status = 'pending_check_out'
+      WHERE kind <> 'competition' AND status = 'checked_in' AND check_out_at IS NOT NULL`);
+    return ((a as any).rowCount ?? 0) + ((b as any).rowCount ?? 0);
+  }
+
+  /**
+   * Postgres doesn't index foreign keys on its own, and almost every list in
+   * the app filters by one of these. IF NOT EXISTS keeps it idempotent; the
+   * tables are small, so the brief build lock at first boot is negligible.
+   */
+  async ensurePerformanceIndexes(): Promise<void> {
+    const indexes: [string, string, string][] = [
+      ["notifications_to_user_id_idx", "notifications", "to_user_id"],
+      ["time_entries_user_id_idx", "time_entries", "user_id"],
+      ["time_entries_status_idx", "time_entries", "status"],
+      ["time_entry_audit_entry_id_idx", "time_entry_audit", "entry_id"],
+      ["time_entry_task_segments_entry_id_idx", "time_entry_task_segments", "entry_id"],
+      ["time_entry_task_segments_user_id_idx", "time_entry_task_segments", "user_id"],
+      ["tasks_project_id_idx", "tasks", "project_id"],
+      ["match_scouts_event_id_idx", "match_scouts", "event_id"],
+      ["pit_scouts_event_id_idx", "pit_scouts", "event_id"],
+      ["event_signups_calendar_event_id_idx", "event_signups", "calendar_event_id"],
+      ["event_signups_user_id_idx", "event_signups", "user_id"],
+      ["user_certifications_user_id_idx", "user_certifications", "user_id"],
+      ["certification_requests_user_id_idx", "certification_requests", "user_id"],
+      ["user_badges_user_id_idx", "user_badges", "user_id"],
+    ];
+    for (const [name, table, column] of indexes) {
+      await db.execute(sql.raw(`CREATE INDEX IF NOT EXISTS ${name} ON ${table} (${column})`));
+    }
+  }
+
+  /** users.token_version — authenticate reads it on every request, so pre-traffic. */
+  async ensureTokenVersionColumn(): Promise<void> {
+    await db.execute(sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0`);
+  }
+
+  async ensureGeneralTaskLeadershipColumn(): Promise<void> {
+    await db.execute(sql`ALTER TABLE general_tasks ADD COLUMN IF NOT EXISTS for_leadership BOOLEAN NOT NULL DEFAULT false`);
+  }
+
+  /**
+   * One-shot: give Coaches and Captains a few "Managing work" general tasks to
+   * clock onto. Claimed in schema_migrations so a coach who deletes or edits
+   * them never sees them come back. Waits (without claiming) until the team
+   * has a Coach or Captain to attribute them to.
+   */
+  async seedLeadershipDefaults(): Promise<void> {
+    const leader = (await this.getUsers()).find(u =>
+      !u.archived && ((u.roles as string[]) || []).some(r => r === 'Coach' || r === 'Team Captain'));
+    if (!leader) return;
+    if (!(await this.claimMigration('leadership-default-general-tasks-v1'))) return;
+    const defaults = [
+      { name: 'Managing the shop', description: 'Running the floor: checking people in, handing out work, unblocking crews.' },
+      { name: 'Mentoring & teaching', description: 'Working alongside students, teaching a skill or reviewing their work.' },
+      { name: 'Planning & meetings', description: 'Leadership meetings, scheduling, ordering, and project planning.' },
+    ];
+    for (const d of defaults) {
+      await db.insert(generalTasks).values({ ...d, active: true, forLeadership: true, createdBy: leader.id });
+    }
+  }
+
   // Appends via a single atomic UPDATE (comments || new-element) instead of a
   // read-modify-write in application code, so two concurrent comments on the
   // same event can never clobber each other.
@@ -1971,6 +2178,22 @@ export class DatabaseStorage implements IStorage {
     await db.execute(sql`ALTER TABLE safety_certifications ADD COLUMN IF NOT EXISTS department TEXT`);
     await db.execute(sql`ALTER TABLE safety_certifications ADD COLUMN IF NOT EXISTS level INTEGER NOT NULL DEFAULT 1`);
     await db.execute(sql`ALTER TABLE safety_certifications ADD COLUMN IF NOT EXISTS links JSONB NOT NULL DEFAULT '[]'`);
+    await db.execute(sql`ALTER TABLE safety_certifications ADD COLUMN IF NOT EXISTS prerequisite_ids JSONB NOT NULL DEFAULT '[]'`);
+    await db.execute(sql`ALTER TABLE safety_certifications ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'tool'`);
+    await db.execute(sql`ALTER TABLE certification_requests ADD COLUMN IF NOT EXISTS evidence TEXT`);
+    await db.execute(sql`ALTER TABLE safety_certifications ADD COLUMN IF NOT EXISTS quiz JSONB NOT NULL DEFAULT '[]'`);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS cert_quiz_attempts (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        certification_id INTEGER NOT NULL REFERENCES safety_certifications(id) ON DELETE CASCADE,
+        score INTEGER NOT NULL,
+        total INTEGER NOT NULL,
+        passed BOOLEAN NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS cert_quiz_attempts_user_cert_idx ON cert_quiz_attempts (user_id, certification_id)`);
     await db.execute(sql`
       CREATE INDEX IF NOT EXISTS safety_certifications_dept_level_idx
         ON safety_certifications (coalesce(department, ''), level)
@@ -3143,6 +3366,10 @@ export class DatabaseStorage implements IStorage {
         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
       )
     `);
+    // Due dates are optional: null offset = generated tasks have no due date.
+    // Existing templates keep their offset (0 = due the day it's generated).
+    await db.execute(sql`ALTER TABLE recurring_task_templates ALTER COLUMN due_offset_days DROP NOT NULL`);
+    await db.execute(sql`ALTER TABLE recurring_task_templates ALTER COLUMN due_offset_days DROP DEFAULT`);
   }
 
   async getRecurringTemplates(): Promise<RecurringTaskTemplate[]> {
@@ -3197,7 +3424,7 @@ export class DatabaseStorage implements IStorage {
             .where(and(eq(recurringTaskTemplates.id, t.id), eq(recurringTaskTemplates.lastGeneratedDate, t.lastGeneratedDate))).returning();
       if (claim.length === 0) continue; // another worker already generated
 
-      const due = addDaysStr(today, t.dueOffsetDays || 0);
+      const due = t.dueOffsetDays == null ? "" : addDaysStr(today, t.dueOffsetDays);
       await this.createTask({
         projectId: t.projectId,
         title: t.title,
@@ -3689,12 +3916,14 @@ export class DatabaseStorage implements IStorage {
 
   async createGuestToken(eventId: number, pin: string, label: string, createdBy: number): Promise<GuestToken> {
     await db.update(guestTokens).set({ active: false }).where(eq(guestTokens.eventId, eventId));
+    invalidateGuestAuth();
     const [row] = await db.insert(guestTokens).values({ eventId, pin, label, active: true, createdBy }).returning();
     return row;
   }
 
   async deactivateGuestToken(eventId: number): Promise<void> {
     await db.update(guestTokens).set({ active: false }).where(eq(guestTokens.eventId, eventId));
+    invalidateGuestAuth();
   }
 }
 

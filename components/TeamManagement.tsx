@@ -1,3 +1,7 @@
+import { toast, confirmDialog } from './ui/feedback';
+import { errorMessage } from '../utils/errors';
+import Modal from './ui/Modal';
+import { useDirty, useGuardedClose } from './ui/unsaved';
 import React, { useState, useMemo, useEffect } from 'react';
 import { User, AppState, Role, Department, TaskStatus, TimeEntry, TimeEntryAudit, MemberProductivity } from '../types';
 import { Plus, Search, Mail, Trash2, Trophy, BarChart2, AlertCircle, X, Shield, Settings, Key, UserPlus, Edit3, Lock, Eye, EyeOff, Check, Clock, History, VolumeX, Volume2, ShieldCheck, ShieldOff, Award, Download, LayoutList, Archive, ArchiveRestore, Loader2, Target, Star } from 'lucide-react';
@@ -104,7 +108,7 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
       setFeaturedOverrides(prev => ({ ...prev, [featurePickerFor.id]: res.featuredBadgeIds }));
       setFeaturePickerFor(null);
     } catch (e: any) {
-      setFeatureError(e?.message || 'Could not save featured badges.');
+      setFeatureError(errorMessage(e, 'Could not save featured badges.'));
     } finally {
       setFeatureSaving(false);
     }
@@ -119,17 +123,17 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
       setAwardBadgeId('');
       await loadBadges();
     } catch (e: any) {
-      setAwardError(e.message || 'Failed to award badge.');
+      setAwardError(errorMessage(e, 'Failed to award badge.'));
     }
   };
 
   const handleRevokeBadge = async (userId: string, badgeId: number) => {
-    if (!confirm('Revoke this badge?')) return;
+    if (!(await confirmDialog({ title: 'Revoke this badge?', confirmLabel: 'Revoke', danger: true }))) return;
     try {
       await api.badges.revoke(parseInt(userId), badgeId);
       await loadBadges();
-    } catch {
-      alert('Failed to revoke badge.');
+    } catch (e) {
+      toast.error(errorMessage(e, 'Failed to revoke badge.'));
     }
   };
 
@@ -150,6 +154,13 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
   const [timeEditForm, setTimeEditForm] = useState({ checkInAt: '', checkOutAt: '', notes: '' });
   const [auditEntry, setAuditEntry] = useState<TimeEntry | null>(null);
   const [auditLogs, setAuditLogs] = useState<TimeEntryAudit[]>([]);
+  // Pop-up forms: ask before throwing away edits.
+  const closePassword = useGuardedClose(
+    useDirty(passwordForm, showPasswordModal),
+    () => { setShowPasswordModal(false); setPasswordError(''); setPasswordForm({ current: '', new: '', confirm: '' }); },
+  );
+  const closeEditUser = useGuardedClose(useDirty(editingUser, !!editingUser), () => { setEditingUser(null); setUsernameError(''); });
+  const closeTimeEdit = useGuardedClose(useDirty(timeEditForm, !!editingTimeEntry), () => setEditingTimeEntry(null));
   const [perfCertHistory, setPerfCertHistory] = useState<any[]>([]);
   const [perfHeldCerts, setPerfHeldCerts] = useState<any[]>([]);
   const [showSummary, setShowSummary] = useState(false);
@@ -344,7 +355,7 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
     setSummaryError('');
     api.productivity.team(summaryWindow)
       .then(rows => { if (!cancelled) setSummaryRows(rows); })
-      .catch(e => { if (!cancelled) setSummaryError(e?.message || 'Could not load the team summary.'); })
+      .catch(e => { if (!cancelled) setSummaryError(errorMessage(e, 'Could not load the team summary.')); })
       .finally(() => { if (!cancelled) setSummaryLoading(false); });
     return () => { cancelled = true; };
   }, [isCoach, showSummary, summaryWindow.start, summaryWindow.end, state.timeEntries.length]);
@@ -417,7 +428,7 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
     if (editingUser && isCoach) {
       const updatedUser = { ...editingUser, password: 'password' };
       onUpdateUser(updatedUser);
-      alert(`Password for ${editingUser.name} has been reset to "password".`);
+      toast.success(`Password for ${editingUser.name} has been reset to "password".`);
     }
   };
 
@@ -939,14 +950,14 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
         )}
 
         {showPasswordModal && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[100] p-4 md:p-6 animate-in fade-in duration-300">
+          <Modal onClose={closePassword} z={100} label="Change password">
               <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[40px] w-full max-w-md p-6 md:p-12 shadow-2xl border-t-8 border-slate-900 dark:border-slate-950">
                   <div className="flex justify-between items-start mb-6 md:mb-10">
                     <div>
                       <h2 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white tracking-tighter uppercase mb-1 md:mb-2">Change Password</h2>
                       <p className="text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest text-[9px] md:text-xs">Update your access key</p>
                     </div>
-                    <button onClick={() => { setShowPasswordModal(false); setPasswordError(''); setPasswordForm({ current: '', new: '', confirm: '' }); }} className="p-2 md:p-3 bg-slate-50 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-all dark:text-slate-300">
+                    <button onClick={closePassword} aria-label="Close" className="p-2 md:p-3 bg-slate-50 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-all dark:text-slate-300">
                       <X size={20} />
                     </button>
                   </div>
@@ -1016,13 +1027,13 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
                     </div>
                   )}
               </div>
-          </div>
+          </Modal>
         )}
 
         {featurePickerFor && (() => {
           const list = badgesFor(featurePickerFor.id);
           return (
-            <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center z-[100] p-0 sm:p-4 animate-in fade-in duration-200">
+            <Modal onClose={() => setFeaturePickerFor(null)} z={100} sheet label="Featured badges">
               <div className="bg-white dark:bg-slate-800 rounded-t-3xl sm:rounded-2xl w-full sm:max-w-md p-6 shadow-2xl max-h-[85vh] flex flex-col">
                 <div className="flex justify-between items-start mb-4">
                   <div>
@@ -1031,7 +1042,7 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
                       Pick up to {MAX_FEATURED_BADGES} to show first · {featureDraft.length}/{MAX_FEATURED_BADGES}
                     </p>
                   </div>
-                  <button onClick={() => setFeaturePickerFor(null)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors"><X size={18} /></button>
+                  <button onClick={() => setFeaturePickerFor(null)} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors"><X size={18} /></button>
                 </div>
                 <div className="flex-1 overflow-auto space-y-1.5">
                   {list.map(badge => {
@@ -1060,19 +1071,19 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
                   {featureSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Save
                 </button>
               </div>
-            </div>
+            </Modal>
           );
         })()}
 
         {awardTarget && (
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setAwardTarget(null)}>
+          <Modal onClose={() => setAwardTarget(null)} z={50} label="Award badge">
             <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-md p-6 md:p-8" onClick={e => e.stopPropagation()}>
               <div className="flex items-start justify-between gap-4 mb-6">
                 <div>
                   <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white tracking-tighter uppercase">Award Badge</h2>
                   <p className="text-xs text-slate-400 dark:text-slate-500 font-bold mt-1">To {awardTarget.name}</p>
                 </div>
-                <button onClick={() => setAwardTarget(null)} className="p-2 bg-slate-50 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-all dark:text-slate-300">
+                <button onClick={() => setAwardTarget(null)} aria-label="Close" className="p-2 bg-slate-50 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-all dark:text-slate-300">
                   <X size={16} />
                 </button>
               </div>
@@ -1117,11 +1128,11 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
                 Level badges are earned automatically by completing every certification in a department and level — they can't be awarded by hand.
               </p>
             </div>
-          </div>
+          </Modal>
         )}
 
         {userToDelete && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[100] p-4 md:p-6 animate-in fade-in duration-300">
+          <Modal onClose={() => setUserToDelete(null)} z={100} label="Remove member">
               <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[40px] w-full max-w-xl p-6 md:p-12 shadow-2xl border-t-8 border-red-600">
                   <div className="flex flex-col items-center text-center mb-6 md:mb-10">
                     <div className="w-16 h-16 md:w-24 md:h-24 bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded-2xl md:rounded-[32px] flex items-center justify-center mb-4 md:mb-8">
@@ -1137,18 +1148,18 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
                       <button onClick={handleDeleteConfirm} className="flex-1 py-4 md:py-5 bg-red-600 text-white font-black rounded-xl md:rounded-3xl hover:bg-red-700 shadow-2xl shadow-red-600/20 transition-all uppercase tracking-widest text-xs md:text-sm">Confirm</button>
                   </div>
               </div>
-          </div>
+          </Modal>
         )}
 
         {editingUser && (
-            <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[70] p-4 md:p-6 animate-in fade-in duration-300">
+            <Modal onClose={closeEditUser} z={70} label="Edit member">
                 <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[48px] w-full max-w-2xl p-6 md:p-16 shadow-2xl border-t-8 border-red-600 overflow-hidden flex flex-col max-h-[90vh]">
                     <div className="flex justify-between items-start mb-6 md:mb-10">
                       <div>
                         <h2 className="text-2xl md:text-4xl font-black text-slate-900 dark:text-white tracking-tighter uppercase mb-1 md:mb-2">Manage Member</h2>
                         <p className="text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest text-[9px] md:text-xs">Editing {editingUser.name}</p>
                       </div>
-                      <button onClick={() => { setEditingUser(null); setUsernameError(''); }} className="p-2 md:p-3 bg-slate-50 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-all dark:text-slate-300">
+                      <button onClick={closeEditUser} aria-label="Close" className="p-2 md:p-3 bg-slate-50 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-all dark:text-slate-300">
                         <X size={20} />
                       </button>
                     </div>
@@ -1275,7 +1286,7 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
                         </button>
                     </div>
                 </div>
-            </div>
+            </Modal>
         )}
 
         {deepDiveUser && (
@@ -1288,7 +1299,7 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
         )}
 
         {selectedUserForStats && (
-            <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[70] p-4 md:p-6 animate-in fade-in duration-300">
+            <Modal onClose={() => setSelectedUserForStats(null)} z={70} label="Member stats">
                 <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[48px] w-full max-w-4xl p-6 md:p-16 max-h-[85vh] flex flex-col shadow-2xl animate-in zoom-in duration-300">
                     <div className="flex justify-between items-center mb-6 md:mb-12">
                         <div className="flex items-center gap-4 md:gap-8">
@@ -1310,7 +1321,7 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
                               <BarChart2 size={16} /> <span className="hidden sm:inline">Productivity</span>
                             </button>
                           )}
-                          <button onClick={() => setSelectedUserForStats(null)} className="p-3 md:p-4 bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-red-600 rounded-xl md:rounded-2xl transition-all shadow-sm">
+                          <button onClick={() => setSelectedUserForStats(null)} aria-label="Close" className="p-3 md:p-4 bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-red-600 rounded-xl md:rounded-2xl transition-all shadow-sm">
                               <X size={20} />
                           </button>
                         </div>
@@ -1484,18 +1495,18 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
                         )}
                     </div>
                 </div>
-            </div>
+            </Modal>
         )}
 
         {editingTimeEntry && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[100] p-4 animate-in fade-in duration-300">
+          <Modal onClose={closeTimeEdit} z={100} label="Edit time entry">
             <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[32px] w-full max-w-lg p-6 md:p-10 shadow-2xl border-t-8 border-teamColor">
               <div className="flex justify-between items-start mb-6">
                 <div>
                   <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white uppercase tracking-tight">Edit Time Entry</h2>
                   <p className="text-slate-400 dark:text-slate-500 text-xs font-bold uppercase">{getUserName(editingTimeEntry.userId)}</p>
                 </div>
-                <button onClick={() => setEditingTimeEntry(null)} className="p-2 bg-slate-50 dark:bg-slate-700 rounded-xl hover:text-red-600 dark:text-slate-300">
+                <button onClick={closeTimeEdit} aria-label="Close" className="p-2 bg-slate-50 dark:bg-slate-700 rounded-xl hover:text-red-600 dark:text-slate-300">
                   <X size={18} />
                 </button>
               </div>
@@ -1535,18 +1546,18 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
                 </button>
               </div>
             </div>
-          </div>
+          </Modal>
         )}
 
         {auditEntry && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[100] p-4 animate-in fade-in duration-300">
+          <Modal onClose={() => setAuditEntry(null)} z={100} label="Time entry history">
             <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[32px] w-full max-w-lg p-6 md:p-10 shadow-2xl max-h-[80vh] flex flex-col">
               <div className="flex justify-between items-start mb-6">
                 <div>
                   <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white uppercase tracking-tight">Audit Log</h2>
                   <p className="text-slate-400 dark:text-slate-500 text-xs font-bold uppercase">{getUserName(auditEntry.userId)} - {formatDate(auditEntry.checkInAt)}</p>
                 </div>
-                <button onClick={() => setAuditEntry(null)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 dark:text-slate-300">
+                <button onClick={() => setAuditEntry(null)} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 dark:text-slate-300">
                   <X size={18} />
                 </button>
               </div>
@@ -1572,7 +1583,7 @@ const TeamManagement: React.FC<TeamProps> = ({ state, onAddUser, onUpdateUser, o
                 )}
               </div>
             </div>
-          </div>
+          </Modal>
         )}
 
         {isAdding && (
@@ -1595,6 +1606,7 @@ const AddMemberModal: React.FC<{
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [error, setError] = useState('');
+  const close = useGuardedClose(!!(name.trim() || username.trim()), onCancel);
 
   const handleUsernameChange = (value: string) => {
     const lower = value.toLowerCase();
@@ -1620,7 +1632,7 @@ const AddMemberModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[60] p-4 md:p-6 animate-in fade-in duration-300">
+    <Modal onClose={close} z={60} label="Add new member">
       <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[48px] w-full max-w-2xl p-6 md:p-16 shadow-2xl animate-in zoom-in duration-300 border-t-8 border-teamColor">
         <h2 className="text-2xl md:text-4xl font-black text-slate-900 dark:text-white tracking-tighter uppercase mb-6 md:mb-10 text-center">Add New Member</h2>
         <form onSubmit={handleSubmit} className="space-y-4 md:space-y-8">
@@ -1651,7 +1663,7 @@ const AddMemberModal: React.FC<{
           </div>
           <p className="text-[9px] md:text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase text-center">Default password will be "password"</p>
           <div className="pt-4 md:pt-8 flex gap-3 md:gap-4">
-            <button type="button" onClick={onCancel} className="flex-1 py-4 md:py-6 text-slate-900 dark:text-white font-black hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl md:rounded-[32px] transition-all uppercase tracking-widest text-xs md:text-sm">Cancel</button>
+            <button type="button" onClick={close} className="flex-1 py-4 md:py-6 text-slate-900 dark:text-white font-black hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl md:rounded-[32px] transition-all uppercase tracking-widest text-xs md:text-sm">Cancel</button>
             <button 
               type="submit" 
               disabled={!!error}
@@ -1662,7 +1674,7 @@ const AddMemberModal: React.FC<{
           </div>
         </form>
       </div>
-    </div>
+    </Modal>
   );
 };
 

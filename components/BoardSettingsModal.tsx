@@ -1,3 +1,5 @@
+import Modal from './ui/Modal';
+import { useDirty, useGuardedClose } from './ui/unsaved';
 import React, { useState } from 'react';
 import { pickableMembers } from '../shared/members';
 import { Project, User, Role, Attachment } from '../types';
@@ -32,6 +34,8 @@ const BoardSettingsModal: React.FC<BoardSettingsModalProps> = ({
   const [showInWarRoom, setShowInWarRoom] = useState(project.showInWarRoom ?? true);
   const [allowAllTaskCreation, setAllowAllTaskCreation] = useState(project.allowAllTaskCreation ?? false);
   const [links, setLinks] = useState<Attachment[]>(project.links || []);
+  const dirty = useDirty({ name, description, department, scrumMasters, showInWarRoom, allowAllTaskCreation, links });
+  const close = useGuardedClose(dirty, onClose);
 
   const addLink = () =>
     setLinks([...links, { id: crypto.randomUUID(), label: '', url: '', type: 'other' }]);
@@ -83,7 +87,7 @@ const BoardSettingsModal: React.FC<BoardSettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[110] flex items-center justify-center p-4 md:p-6 animate-in fade-in duration-300">
+    <Modal onClose={close} z={110} label="Board settings">
       <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[40px] w-full max-w-2xl max-h-[90vh] overflow-auto shadow-2xl border-t-8 border-slate-900">
         <div className="sticky top-0 bg-white dark:bg-slate-800 p-6 md:p-8 border-b border-slate-100 dark:border-slate-700 flex justify-between items-start">
           <div className="flex items-center gap-4">
@@ -95,7 +99,7 @@ const BoardSettingsModal: React.FC<BoardSettingsModalProps> = ({
               <p className="text-[10px] md:text-xs text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest mt-0.5">Configure board options</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 md:p-3 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 rounded-xl transition-all">
+          <button onClick={close} aria-label="Close" className="p-2 md:p-3 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 rounded-xl transition-all">
             <X size={20} />
           </button>
         </div>
@@ -278,7 +282,7 @@ const BoardSettingsModal: React.FC<BoardSettingsModalProps> = ({
 
         <div className="sticky bottom-0 bg-white dark:bg-slate-800 p-6 md:p-8 border-t border-slate-100 dark:border-slate-700 flex gap-4">
           <button 
-            onClick={onClose}
+            onClick={close}
             className="flex-1 py-4 text-slate-400 dark:text-slate-500 font-black hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl uppercase tracking-widest text-xs transition-all"
           >
             Cancel
@@ -292,7 +296,7 @@ const BoardSettingsModal: React.FC<BoardSettingsModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 

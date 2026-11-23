@@ -1,4 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import GlobalSearch, { type SearchPage } from './GlobalSearch';
+import type { AppState, Task } from '../types';
+import { toast } from './ui/feedback';
+import { errorMessage } from '../utils/errors';
+import Modal from './ui/Modal';
+import { useDirty, useGuardedClose } from './ui/unsaved';
+import React, { useState, useEffect, useMemo } from 'react';
 import { NavLink } from 'react-router-dom';
 import { LayoutDashboard, Kanban, Users, LogOut, Home as HomeIcon, Cloud, CloudOff, Menu, X, Clock, TrendingUp, Activity, AlertTriangle, Flag, Crosshair, Moon, Sun, Bell, BellRing, BellOff, Trash2, Plus, ShieldCheck, CalendarDays, BookOpen, Settings, DollarSign, Megaphone } from 'lucide-react';
 import { getPushStatus, enablePush, disablePush, type PushStatus } from '../services/push';
@@ -17,6 +23,8 @@ interface LayoutProps {
   isSynced?: boolean;
   darkMode?: boolean;
   onToggleDarkMode?: () => void;
+  /** Turns on the header search; left out for guests. */
+  search?: { state: AppState; onOpenTask: (task: Task) => void };
   stats?: {
     weeklyEffort: number;
     activeCount: number;
@@ -38,7 +46,7 @@ const EXPIRY_OPTIONS = [
   { label: 'Never', hours: null },
 ];
 
-const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onLogout, isSynced = false, stats, darkMode, onToggleDarkMode }) => {
+const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onLogout, isSynced = false, stats, darkMode, onToggleDarkMode, search }) => {
   const { settings } = useTeamSettings();
   const { fmtTime } = useTeamTime();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -56,11 +64,27 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
   });
   const [alertSaving, setAlertSaving] = useState(false);
   const [alertError, setAlertError] = useState('');
+  const closeAlertForm = useGuardedClose(useDirty(alertForm, showAlertModal), () => setShowAlertModal(false), 'Your alert hasn\'t been sent.');
 
   const isCoachOrCaptain = user?.roles?.includes('Coach') || user?.roles?.includes('Team Captain');
   const isCoach = user?.roles?.includes('Coach') ?? false;
   const isGuest = user?.roles?.includes('Guest');
   const canUseSocial = !isGuest && hasAnyRole((user?.roles as string[]) || [], SOCIAL_SUBMIT_ROLES);
+  // Pages search can jump to: the same ones the sidebar shows this person.
+  const searchPages = useMemo<SearchPage[]>(() => [
+    { label: 'Home', path: '/', keywords: 'notifications announcements' },
+    { label: 'War Room', path: '/war-room', keywords: 'dashboard overview stats' },
+    { label: 'Boards', path: '/boards', keywords: 'kanban tasks projects' },
+    { label: 'Time', path: '/time', keywords: 'hours check in clock' },
+    { label: 'Events', path: '/scout', keywords: 'scouting competition pit match' },
+    { label: 'Team', path: '/team', keywords: 'members people roster' },
+    { label: 'Certifications', path: '/certifications', keywords: 'certs skills training badges' },
+    { label: 'Calendar', path: '/calendar', keywords: 'events schedule' },
+    { label: 'Resources', path: '/resources', keywords: 'links docs files' },
+    ...(canUseSocial ? [{ label: 'Social', path: '/social', keywords: 'instagram facebook posts' }] : []),
+    ...(isCoach ? [{ label: 'Fundraising', path: '/fundraising', keywords: 'money donations sponsors' }] : []),
+    ...(isCoachOrCaptain ? [{ label: 'Control Panel', path: '/control-panel', keywords: 'settings admin' }] : []),
+  ], [canUseSocial, isCoach, isCoachOrCaptain]);
 
   useEffect(() => {
     getPushStatus().then(setPushStatus).catch(() => {});
@@ -78,7 +102,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
         setPushStatus('subscribed');
       }
     } catch (e: any) {
-      alert(e?.message || 'Could not update notifications.');
+      toast.error(errorMessage(e, 'Could not update notifications.'));
       setPushStatus(await getPushStatus());
     } finally {
       setPushBusy(false);
@@ -120,7 +144,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
       setAlertForm({ message: '', type: 'general', targetAll: true, targetPitDisplay: false, expiryHours: null });
       fetchActiveAlerts();
     } catch (e: any) {
-      setAlertError(e.message || 'Failed to create alert');
+      setAlertError(errorMessage(e, 'Failed to create alert'));
     } finally {
       setAlertSaving(false);
     }
@@ -130,14 +154,18 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
     try {
       await api.fullscreenAlerts.update(id, parseInt(user.id), { active: false });
       fetchActiveAlerts();
-    } catch {}
+    } catch (e) {
+      toast.error(errorMessage(e, 'Could not turn off this alert.'));
+    }
   };
 
   const handleDeleteAlert = async (id: number) => {
     try {
       await api.fullscreenAlerts.delete(id, parseInt(user.id));
       fetchActiveAlerts();
-    } catch {}
+    } catch (e) {
+      toast.error(errorMessage(e, 'Could not delete this alert.'));
+    }
   };
 
   const alertTypeColor = (type: string) => {
@@ -298,6 +326,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
             </div>
           </div>
           <div className="flex items-center gap-2 md:gap-3">
+            {search && !isGuest && <GlobalSearch state={search.state} pages={searchPages} onOpenTask={search.onOpenTask} />}
             {stats && (
               <div className="hidden md:flex items-center gap-2 text-[10px]">
                 <div className="flex items-center gap-1 px-2 py-1 bg-teamColor/5 rounded-lg border border-teamColor/20">
@@ -336,7 +365,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
       </main>
 
       {showAlertModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[200] p-4 animate-in fade-in duration-300">
+        <Modal onClose={closeAlertForm} z={200} label="Push alert">
           <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-lg shadow-2xl border-t-8 border-teamColor max-h-[90vh] flex flex-col">
             <div className="flex items-center justify-between p-6 border-b border-slate-100 dark:border-slate-700">
               <div>
@@ -345,7 +374,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
                 </h2>
                 <p className="text-[10px] text-teamColor/70 font-bold uppercase tracking-widest mt-0.5">Send fullscreen notification to team</p>
               </div>
-              <button onClick={() => setShowAlertModal(false)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
+              <button onClick={closeAlertForm} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
                 <X size={18} />
               </button>
             </div>
@@ -473,7 +502,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
               )}
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

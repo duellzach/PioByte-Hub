@@ -1,3 +1,4 @@
+import Modal from '../ui/Modal';
 import React from 'react';
 import { X, Calendar, AlertCircle, Zap, Brain } from 'lucide-react';
 import { useTeamSettings } from '../../contexts/TeamSettingsContext';
@@ -87,7 +88,7 @@ const PitDisplay: React.FC<PitDisplayProps> = ({
         const pitLabel = isSafety ? 'Safety Alert' : a.type === 'urgent' ? 'Urgent Alert' : 'Pit Display Alert';
         const pitIcon = isSafety ? '⚠' : '!';
         return (
-          <div className="fixed inset-0 z-[400] bg-black/90 backdrop-blur-sm flex items-center justify-center p-6">
+          <Modal onClose={() => {}} dismissible={false} tone="urgent" z={400} label="Pit alert">
             <div className={`bg-white dark:bg-slate-900 rounded-3xl w-full max-w-lg p-8 text-center shadow-2xl border-t-8 ${pitBorderColor} ring-4 ring-offset-2 ring-offset-black ${isSafety ? 'ring-red-600/40' : 'ring-orange-500/40'}`}>
               <div className="flex justify-end mb-2">
                 <button onClick={() => onDismissPitAlert(a.id)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-600 transition-all">
@@ -107,7 +108,7 @@ const PitDisplay: React.FC<PitDisplayProps> = ({
                 Dismiss
               </button>
             </div>
-          </div>
+          </Modal>
         );
       })()}
 
@@ -138,7 +139,7 @@ const PitDisplay: React.FC<PitDisplayProps> = ({
 
         if (pendingBreak) {
           return (
-            <div className="fixed inset-0 z-[300] bg-black/90 backdrop-blur-sm flex items-center justify-center p-6">
+            <Modal onClose={() => {}} dismissible={false} tone="urgent" z={300} label="Pit alert">
               <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-lg p-8 text-center shadow-2xl border-t-8 border-orange-500">
                 <div className="flex justify-end mb-2">
                   <button onClick={() => setDismissedBreaks(prev => new Set([...prev, breakId]))} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:bg-slate-200 transition-all"><X size={20} /></button>
@@ -154,14 +155,14 @@ const PitDisplay: React.FC<PitDisplayProps> = ({
                   </p>
                 )}
               </div>
-            </div>
+            </Modal>
           );
         }
 
         if (firstPendingAnnouncement) {
           const key = String(firstPendingAnnouncement.id ?? firstPendingAnnouncement.message ?? firstPendingAnnouncement);
           return (
-            <div className="fixed inset-0 z-[300] bg-black/90 backdrop-blur-sm flex items-center justify-center p-6">
+            <Modal onClose={() => {}} dismissible={false} tone="urgent" z={300} label="Pit alert">
               <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-lg p-8 text-center shadow-2xl border-t-8 border-yellow-500">
                 <div className="flex justify-end mb-2">
                   <button onClick={() => setDismissedAnnouncements(prev => new Set([...prev, key]))} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:bg-slate-200 transition-all"><X size={20} /></button>
@@ -172,7 +173,7 @@ const PitDisplay: React.FC<PitDisplayProps> = ({
                 <h2 className="text-2xl font-black text-slate-900 dark:text-white uppercase tracking-tight mb-3">Announcement</h2>
                 <p className="text-base text-slate-700 dark:text-slate-300 font-medium">{extractAnnouncementText(firstPendingAnnouncement)}</p>
               </div>
-            </div>
+            </Modal>
           );
         }
 
@@ -185,7 +186,7 @@ const PitDisplay: React.FC<PitDisplayProps> = ({
             });
           };
           return (
-            <div className="fixed inset-0 z-[300] bg-black/90 backdrop-blur-sm flex items-center justify-center p-6">
+            <Modal onClose={() => {}} dismissible={false} tone="urgent" z={300} label="Pit alert">
               <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-lg shadow-2xl border-t-8 border-red-600 overflow-hidden">
                 <div className="flex items-center justify-between px-8 pt-6 pb-4">
                   <div className="flex items-center gap-3">
@@ -228,7 +229,7 @@ const PitDisplay: React.FC<PitDisplayProps> = ({
                   </button>
                 </div>
               </div>
-            </div>
+            </Modal>
           );
         }
 

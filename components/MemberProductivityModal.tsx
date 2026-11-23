@@ -1,3 +1,6 @@
+import { SkeletonList } from './ui/Skeleton';
+import { errorMessage } from '../utils/errors';
+import Modal from './ui/Modal';
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, Clock, Briefcase, Trophy, ListChecks, Loader2, Download, CalendarDays, Users, MessageSquareText } from 'lucide-react';
 import { api } from '../services/api';
@@ -45,7 +48,7 @@ const MemberProductivityModal: React.FC<Props> = ({ userId, userName, window: in
     setError('');
     api.productivity.user(parseInt(userId), window)
       .then(result => { if (!cancelled) setData(result); })
-      .catch(e => { if (!cancelled) setError(e?.message || 'Could not load this member\'s productivity.'); })
+      .catch(e => { if (!cancelled) setError(errorMessage(e, "Could not load this member's productivity.")); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [userId, window.start, window.end]);
@@ -89,7 +92,7 @@ const MemberProductivityModal: React.FC<Props> = ({ userId, userName, window: in
   const totalMinutes = data?.hours?.total || 0;
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center z-[100] p-0 sm:p-4 animate-in fade-in duration-200">
+    <Modal onClose={onClose} z={100} sheet label={`${userName} productivity`}>
       <div className="bg-white dark:bg-slate-800 rounded-t-3xl sm:rounded-3xl w-full sm:max-w-3xl max-h-[92vh] sm:max-h-[88vh] flex flex-col shadow-2xl">
 
         <div className="flex items-start justify-between gap-3 p-5 border-b-2 border-slate-100 dark:border-slate-700">
@@ -113,9 +116,7 @@ const MemberProductivityModal: React.FC<Props> = ({ userId, userName, window: in
         </div>
 
         {loading ? (
-          <div className="flex-1 flex items-center justify-center py-16">
-            <Loader2 size={28} className="animate-spin text-teamColor" />
-          </div>
+          <SkeletonList rows={4} label="Loading productivity" className="p-5" />
         ) : error ? (
           <div className="flex-1 flex items-center justify-center py-16 px-6">
             <p className="text-center text-sm font-bold text-red-500">{error}</p>
@@ -335,7 +336,7 @@ const MemberProductivityModal: React.FC<Props> = ({ userId, userName, window: in
           </div>
         )}
       </div>
-    </div>
+    </Modal>
   );
 };
 

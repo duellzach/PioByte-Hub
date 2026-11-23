@@ -4,7 +4,18 @@ import { requireRoles } from "../middleware/auth";
 import { getUserRoles, hasAnyRole, COACH_CAPTAIN, COACH_CAPTAIN_TRAINER, TRAINER_COACH } from "../helpers";
 import { trainerAuthority, scopeCovers, scopeDenial } from "../certScopes";
 import {
-  isLevelUnlocked,
+  missingPrerequisites,
+  normalizePrerequisiteIds,
+  prerequisiteCycle,
+  certState,
+  normalizeCertKind,
+  normalizeEvidence,
+  normalizeQuiz,
+  redactQuiz,
+  gradeQuiz,
+  quizRequired,
+  canSignOffSkill,
+  QUIZ_RETRY_MINUTES,
   normalizeLevel,
   normalizeDepartment,
   MAX_LEVEL,
@@ -15,34 +26,92 @@ import {
 
 const router = Router();
 
-/**
- * Is this user allowed to START the given certification?
- *
- * Reads the user's RECORDED level badges rather than recomputing completion, so
- * a student already working at Lvl 2 is never re-locked when a coach adds a new
- * Lvl 1 certification. See shared/certifications.ts.
- */
-async function levelGate(userId: number, cert: { department: string | null; level: number }) {
-  const [allCerts, badges] = await Promise.all([
-    storage.getCertifications(),
-    storage.getUserBadges(userId),
-  ]);
-  const earned: EarnedLevelBadge[] = badges
+function levelBadgesOf(badges: any[]): EarnedLevelBadge[] {
+  return badges
     .filter((b: any) => b.kind === "level")
     .map((b: any) => ({ department: b.department, level: b.level }));
-  const unlocked = isLevelUnlocked(allCerts as any[], cert.department, cert.level, earned);
+}
+
+/**
+ * Is this user allowed to START the given certification? True when every one
+ * of its prerequisites is met (held, or covered by that set's recorded level
+ * badge — see prerequisiteMet in shared/certifications.ts).
+ */
+async function prerequisiteGate(userId: number, certId: number) {
+  const [allCerts, held, badges] = await Promise.all([
+    storage.getCertifications(),
+    storage.getUserCertifications(userId),
+    storage.getUserBadges(userId),
+  ]);
+  const cert = (allCerts as any[]).find(c => c.id === certId);
+  if (!cert) return { unlocked: false, reason: "Certification not found" };
+  const heldIds = new Set<number>(held.map((h: any) => h.certificationId));
+  const missing = missingPrerequisites(cert, allCerts as any[], heldIds, levelBadgesOf(badges));
   return {
-    unlocked,
-    reason: unlocked
-      ? undefined
-      : `Finish every ${cert.department ?? "General"} Level ${cert.level - 1} certification first.`,
+    unlocked: missing.length === 0,
+    reason: missing.length === 0 ? undefined : `Finish ${missing.map((m: any) => m.name).join(", ")} first.`,
   };
+}
+
+/** Roles and departments, read fresh from the DB (sessions can be stale). */
+async function actorProfile(userId: number): Promise<{ roles: string[]; departments: string[] }> {
+  const u = await storage.getUser(userId);
+  return { roles: (u?.roles as string[]) || [], departments: (u?.departments as string[]) || [] };
+}
+
+/**
+ * Hide quiz answer keys from anyone who couldn't edit the cert. Students get
+ * the questions and choices only; grading happens on the server.
+ */
+function redactFor(cert: any, actor: { roles: string[]; departments: string[] }) {
+  if (!cert?.quiz?.length) return cert;
+  if (canAuthorCertIn(actor.roles, actor.departments, cert.department ?? null)) return cert;
+  return { ...cert, quiz: redactQuiz(cert.quiz) };
+}
+
+/**
+ * May this actor run sign-off actions (claim, progress, complete, reject) on
+ * this request? Tools: Trainers and Coaches, within trainer scopes (Coaches
+ * bypass). Skills: Coach, Team Captain, or the cert's Department Head, who
+ * give the verbal test; trainer scopes don't apply.
+ */
+async function signOffDenial(
+  requestId: number,
+  actorId: number,
+): Promise<{ status: number; error: string } | null> {
+  const request = await storage.getCertRequestDetail(requestId);
+  if (!request) return { status: 404, error: "Request not found" };
+  if (request.userId === actorId) return { status: 403, error: "You can't sign off your own request" };
+  const actor = await actorProfile(actorId);
+  const cert = { department: request.certDepartment ?? null, level: request.certLevel };
+  if (request.certKind === "skill") {
+    return canSignOffSkill(actor.roles, actor.departments, cert.department)
+      ? null
+      : { status: 403, error: `Only a Coach, Team Captain, or ${cert.department ?? "General"} Department Head can give this verbal test` };
+  }
+  if (!hasAnyRole(actor.roles, TRAINER_COACH)) {
+    return { status: 403, error: "Only Trainers or Coaches can sign off tool certifications" };
+  }
+  const authority = await trainerAuthority(actorId);
+  if (authority.bypass || scopeCovers(authority.scopes, cert)) return null;
+  return { status: 403, error: scopeDenial(cert) };
+}
+
+/** Validate a prerequisite list for `certId` (undefined when creating). */
+async function cleanPrerequisites(raw: unknown, certId?: number): Promise<{ ids: number[] } | { error: string }> {
+  const allCerts = (await storage.getCertifications()) as any[];
+  const ids = normalizePrerequisiteIds(raw, certId, new Set(allCerts.map(c => c.id)));
+  if (certId !== undefined) {
+    const loop = prerequisiteCycle(allCerts, certId, ids);
+    if (loop) return { error: `That would make a loop: ${loop.join(" → ")}` };
+  }
+  return { ids };
 }
 
 router.get("/certifications", async (req, res) => {
   try {
-    const certs = await storage.getCertifications();
-    res.json(certs);
+    const [certs, actor] = await Promise.all([storage.getCertifications(), actorProfile(req.userId!)]);
+    res.json(certs.map(c => redactFor(c, actor)));
   } catch (error) {
     console.error("Error fetching certifications:", error);
     res.status(500).json({ error: "Failed to fetch certifications" });
@@ -64,15 +133,27 @@ router.get("/certifications/progress", async (req, res) => {
         return res.status(403).json({ error: "You can only view your own certification progress" });
       }
     }
-    const [allCerts, held, badges] = await Promise.all([
+    const [allCerts, held, badges, active, passedQuizIds] = await Promise.all([
       storage.getCertifications(),
       storage.getUserCertifications(targetId),
       storage.getUserBadges(targetId),
+      storage.getCertRequests({ userId: targetId, statuses: ["pending", "in_progress"] }),
+      storage.getPassedQuizCertIds(targetId),
     ]);
-    const earned: EarnedLevelBadge[] = badges
-      .filter((b: any) => b.kind === "level")
-      .map((b: any) => ({ department: b.department, level: b.level }));
+    const passedQuiz = new Set<number>(passedQuizIds);
+    const earned = levelBadgesOf(badges);
     const heldIds = new Set<number>(held.map((h: any) => h.certificationId));
+    const activeByCert = new Map<number, string>(active.map((r: any) => [r.certificationId, r.status]));
+
+    // Per-cert state, so the catalog can show one status and one action per
+    // card without the client re-deriving the gate.
+    const certs = (allCerts as any[]).map(c => ({
+      id: c.id,
+      state: certState(c, allCerts as any[], heldIds, earned, activeByCert.get(c.id)),
+      missing: missingPrerequisites(c, allCerts as any[], heldIds, earned).map((m: any) => m.id),
+      quizRequired: quizRequired(c),
+      quizPassed: passedQuiz.has(c.id),
+    }));
 
     // One entry per (department, level) set that actually has certifications.
     const seen = new Set<string>();
@@ -89,14 +170,63 @@ router.get("/certifications/progress", async (req, res) => {
         level: c.level,
         total: inSet.length,
         heldCount: inSet.filter((x: any) => heldIds.has(x.id)).length,
-        unlocked: isLevelUnlocked(allCerts as any[], c.department ?? null, c.level, earned),
         earned: earned.some(e => (e.department ?? null) === (c.department ?? null) && e.level === c.level),
       });
     }
-    res.json({ userId: targetId, held: [...heldIds], levels, badges });
+    res.json({ userId: targetId, held: [...heldIds], certs, levels, badges });
   } catch (error) {
     console.error("Error fetching certification progress:", error);
     res.status(500).json({ error: "Failed to fetch certification progress" });
+  }
+});
+
+/**
+ * Submit answers to a skill's quiz, for yourself. Graded here so the answer
+ * key never reaches the student. A failed attempt starts a short cooldown, so
+ * the quiz can't be brute-forced by resubmitting.
+ */
+router.post("/certifications/:id/quiz-attempts", async (req, res) => {
+  try {
+    const certId = parseInt(req.params.id);
+    const userId = req.userId!;
+    const cert = await storage.getCertification(certId);
+    if (!cert) return res.status(404).json({ error: "Certification not found" });
+    const quiz = (cert.quiz as any[]) || [];
+    if (quiz.length === 0) return res.status(400).json({ error: "This certification has no quiz" });
+
+    const held = await storage.getUserCertifications(userId);
+    if (held.some((h: any) => h.certificationId === certId)) {
+      return res.status(409).json({ error: "You already hold this certification" });
+    }
+    const gate = await prerequisiteGate(userId, certId);
+    if (!gate.unlocked) return res.status(409).json({ error: gate.reason });
+
+    const last = await storage.getLastQuizAttempt(userId, certId);
+    if (last && !last.passed) {
+      const retryAt = new Date(new Date(last.createdAt).getTime() + QUIZ_RETRY_MINUTES * 60_000);
+      if (retryAt > new Date()) {
+        return res.status(429).json({ error: `You can retake the quiz at ${retryAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}.`, retryAt });
+      }
+    }
+
+    const result = gradeQuiz(quiz, req.body?.answers);
+    await storage.recordQuizAttempt(userId, certId, result.score, result.total, result.passed);
+    const retryAt = result.passed ? null : new Date(Date.now() + QUIZ_RETRY_MINUTES * 60_000);
+    res.status(201).json({ ...result, retryAt });
+  } catch (error) {
+    console.error("Error grading quiz:", error);
+    res.status(500).json({ error: "Failed to grade quiz" });
+  }
+});
+
+/** Open tasks that require this certification — the "Unlocks" section. */
+router.get("/certifications/:id/unlocks", async (req, res) => {
+  try {
+    const tasks = await storage.getTasksRequiringCert(parseInt(req.params.id));
+    res.json({ tasks });
+  } catch (error) {
+    console.error("Error fetching certification unlocks:", error);
+    res.status(500).json({ error: "Failed to fetch what this certification unlocks" });
   }
 });
 
@@ -104,7 +234,7 @@ router.get("/certifications/:id", async (req, res) => {
   try {
     const cert = await storage.getCertification(parseInt(req.params.id));
     if (!cert) return res.status(404).json({ error: "Certification not found" });
-    res.json(cert);
+    res.json(redactFor(cert, await actorProfile(req.userId!)));
   } catch (error) {
     console.error("Error fetching certification:", error);
     res.status(500).json({ error: "Failed to fetch certification" });
@@ -113,7 +243,7 @@ router.get("/certifications/:id", async (req, res) => {
 
 router.post("/certifications", async (req, res) => {
   try {
-    const { name, equipment, description, safetyGuide, checklistItems, links, department, level, createdBy } = req.body;
+    const { name, equipment, description, safetyGuide, checklistItems, links, department, level, prerequisiteIds, kind, quiz, createdBy } = req.body;
     if (!name || !createdBy) {
       return res.status(400).json({ error: "name and createdBy are required" });
     }
@@ -125,6 +255,10 @@ router.post("/certifications", async (req, res) => {
     if (!canAuthorCertIn(actorRoles, (actor?.departments as string[]) || [], normalizeDepartment(department))) {
       return res.status(403).json({ error: "Department Heads can only create certifications for their own department or General" });
     }
+    const prereqs = await cleanPrerequisites(prerequisiteIds);
+    if ("error" in prereqs) return res.status(400).json({ error: prereqs.error });
+    const cleanQuiz = normalizeQuiz(quiz);
+    if ("error" in cleanQuiz) return res.status(400).json({ error: cleanQuiz.error });
     const cert = await storage.createCertification({
       name,
       equipment: equipment || "",
@@ -134,6 +268,9 @@ router.post("/certifications", async (req, res) => {
       links: links || [],
       department: normalizeDepartment(department),
       level: normalizeLevel(level),
+      prerequisiteIds: prereqs.ids,
+      kind: normalizeCertKind(kind),
+      quiz: cleanQuiz.quiz,
       createdBy: parseInt(createdBy),
     });
     res.status(201).json(cert);
@@ -164,6 +301,17 @@ router.put("/certifications/:id", async (req, res) => {
     }
     delete updateData.createdBy;
     if (updateData.level !== undefined) updateData.level = normalizeLevel(updateData.level);
+    if (updateData.kind !== undefined) updateData.kind = normalizeCertKind(updateData.kind);
+    if (updateData.quiz !== undefined) {
+      const cleanQuiz = normalizeQuiz(updateData.quiz);
+      if ("error" in cleanQuiz) return res.status(400).json({ error: cleanQuiz.error });
+      updateData.quiz = cleanQuiz.quiz;
+    }
+    if (updateData.prerequisiteIds !== undefined) {
+      const prereqs = await cleanPrerequisites(updateData.prerequisiteIds, id);
+      if ("error" in prereqs) return res.status(400).json({ error: prereqs.error });
+      updateData.prerequisiteIds = prereqs.ids;
+    }
     const cert = await storage.updateCertification(id, updateData);
     if (!cert) return res.status(404).json({ error: "Certification not found" });
     res.json(cert);
@@ -176,7 +324,7 @@ router.put("/certifications/:id", async (req, res) => {
 router.delete("/certifications/:id", async (req, res) => {
   try {
     const id = parseInt(req.params.id);
-    const requesterId = parseInt(req.query.requesterId as string);
+    const requesterId = req.userId!;
     if (!requesterId) return res.status(400).json({ error: "requesterId is required" });
     const actorRoles = await getUserRoles(requesterId);
     if (!hasAnyRole(actorRoles, COACH_CAPTAIN)) {
@@ -227,22 +375,33 @@ router.post("/users/:id/certifications", async (req, res) => {
     if (!certId || !grantedBy) {
       return res.status(400).json({ error: "certId and grantedBy are required" });
     }
-    const actorRoles = await getUserRoles(parseInt(grantedBy));
-    if (!hasAnyRole(actorRoles, TRAINER_COACH)) {
-      return res.status(403).json({ error: "Only Trainers or Coaches can grant certifications" });
-    }
     const cert = await storage.getCertification(parseInt(certId));
     if (!cert) return res.status(404).json({ error: "Certification not found" });
+    const actor = await actorProfile(parseInt(grantedBy));
 
-    // Coaches bypass both the scope and the level gate — a direct coach grant
-    // IS the override valve. Everyone else must be scoped for it, and the
-    // recipient must have the level unlocked.
-    const authority = await trainerAuthority(parseInt(grantedBy));
-    if (!authority.bypass) {
-      if (!scopeCovers(authority.scopes, cert)) {
-        return res.status(403).json({ error: scopeDenial(cert) });
+    // Coaches bypass every gate — a direct coach grant IS the override valve.
+    if (!actor.roles.includes("Coach")) {
+      if (userId === parseInt(grantedBy)) {
+        return res.status(403).json({ error: "You can't grant a certification to yourself" });
       }
-      const gate = await levelGate(userId, cert);
+      if (cert.kind === "skill") {
+        // Same people who give the verbal test, and the same gates a request has.
+        if (!canSignOffSkill(actor.roles, actor.departments, cert.department ?? null)) {
+          return res.status(403).json({ error: `Only a Coach, Team Captain, or ${cert.department ?? "General"} Department Head can grant this skill` });
+        }
+        if (quizRequired(cert) && !(await storage.getPassedQuizCertIds(userId)).includes(cert.id)) {
+          return res.status(409).json({ error: "They need to pass the quiz first." });
+        }
+      } else {
+        if (!hasAnyRole(actor.roles, TRAINER_COACH)) {
+          return res.status(403).json({ error: "Only Trainers or Coaches can grant tool certifications" });
+        }
+        const authority = await trainerAuthority(parseInt(grantedBy));
+        if (!scopeCovers(authority.scopes, cert)) {
+          return res.status(403).json({ error: scopeDenial(cert) });
+        }
+      }
+      const gate = await prerequisiteGate(userId, cert.id);
       if (!gate.unlocked) return res.status(409).json({ error: gate.reason });
     }
 
@@ -256,7 +415,7 @@ router.post("/users/:id/certifications", async (req, res) => {
 
 router.delete("/users/:userId/certifications/:certId", async (req, res) => {
   try {
-    const requesterId = parseInt(req.query.requesterId as string);
+    const requesterId = req.userId!;
     if (!requesterId) return res.status(400).json({ error: "requesterId is required" });
     const actorRoles = await getUserRoles(requesterId);
     if (!hasAnyRole(actorRoles, COACH_CAPTAIN)) {
@@ -280,24 +439,34 @@ router.get("/cert-requests", async (req, res) => {
     const requesterId = req.userId!;
     const targetUserId = req.query.targetUserId ? parseInt(req.query.targetUserId as string) : undefined;
     const statusParam = req.query.statuses ? (req.query.statuses as string).split(",") : undefined;
-    let filters: { userId?: number; statuses?: string[]; scope?: any };
-    const actorRoles = await getUserRoles(requesterId);
-    if (hasAnyRole(actorRoles, COACH_CAPTAIN_TRAINER)) {
-      if (targetUserId) {
-        filters = { userId: targetUserId, statuses: statusParam };
-      } else {
-        // The trainer queue: narrowed to the (department, level) sets this
-        // trainer is scoped for, so a Mechanical Lvl 1 trainer never even
-        // sees a Lvl 3 request.
-        const authority = await trainerAuthority(requesterId);
-        filters = { statuses: statusParam ?? ["pending", "in_progress"], scope: authority };
-      }
-    } else {
-      // Everyone else sees only their own requests, whatever they asked for.
-      filters = { userId: requesterId, statuses: statusParam };
+    const actor = await actorProfile(requesterId);
+    const isQueueRole = hasAnyRole(actor.roles, COACH_CAPTAIN_TRAINER);
+    const isDeptHead = actor.roles.includes("Department Head");
+
+    if (targetUserId && isQueueRole) {
+      return res.json(await storage.getCertRequests({ userId: targetUserId, statuses: statusParam }));
     }
-    const requests = await storage.getCertRequests(filters);
-    res.json(requests);
+    if (!targetUserId && (isQueueRole || isDeptHead)) {
+      // The queue is two halves. TOOL requests are narrowed to the
+      // (department, level) sets this trainer is scoped for, so a Mechanical
+      // Lvl 1 trainer never sees a Lvl 3 request. SKILL requests go to whoever
+      // can give the verbal test: Coach, Captain, or that department's head.
+      const statuses = statusParam ?? ["pending", "in_progress"];
+      const tools = isQueueRole
+        ? (await storage.getCertRequests({ statuses, scope: await trainerAuthority(requesterId) }))
+            .filter((r: any) => r.certification?.kind !== "skill")
+        : [];
+      const skills = (await storage.getCertRequests({ statuses }))
+        .filter((r: any) =>
+          r.certification?.kind === "skill" &&
+          r.userId !== requesterId &&
+          canSignOffSkill(actor.roles, actor.departments, r.certification?.department ?? null));
+      const merged = [...tools, ...skills].sort(
+        (a: any, b: any) => new Date(b.requestedAt).getTime() - new Date(a.requestedAt).getTime());
+      return res.json(merged);
+    }
+    // Everyone else sees only their own requests, whatever they asked for.
+    res.json(await storage.getCertRequests({ userId: requesterId, statuses: statusParam }));
   } catch (error) {
     console.error("Error fetching cert requests:", error);
     res.status(500).json({ error: "Failed to fetch certification requests" });
@@ -326,14 +495,18 @@ router.post("/cert-requests", async (req, res) => {
     if (activeRequests.some((r: any) => r.certificationId === parsedCertId)) {
       return res.status(409).json({ error: "An active certification request already exists for this certification" });
     }
-    // Sequential level gate. Enforced here rather than only in the UI, so a
-    // hand-rolled request can't skip a level.
+    // Prerequisite gate. Enforced here rather than only in the UI, so a
+    // hand-rolled request can't skip one.
     const cert = await storage.getCertification(parsedCertId);
     if (!cert) return res.status(404).json({ error: "Certification not found" });
-    const gate = await levelGate(parsedUserId, cert);
+    const gate = await prerequisiteGate(parsedUserId, parsedCertId);
     if (!gate.unlocked) return res.status(409).json({ error: gate.reason });
+    // A skill's verbal test comes after its quiz.
+    if (quizRequired(cert) && !(await storage.getPassedQuizCertIds(parsedUserId)).includes(parsedCertId)) {
+      return res.status(409).json({ error: "Pass the quiz before requesting the verbal test." });
+    }
 
-    const request = await storage.createCertRequest(parsedUserId, parsedCertId);
+    const request = await storage.createCertRequest(parsedUserId, parsedCertId, normalizeEvidence(req.body.evidence));
     res.status(201).json(request);
   } catch (error) {
     console.error("Error creating cert request:", error);
@@ -346,11 +519,7 @@ router.post("/cert-requests/:id/claim", async (req, res) => {
     const requestId = parseInt(req.params.id);
     const { trainerId } = req.body;
     if (!trainerId) return res.status(400).json({ error: "trainerId is required" });
-    const actorRoles = await getUserRoles(parseInt(trainerId));
-    if (!hasAnyRole(actorRoles, TRAINER_COACH)) {
-      return res.status(403).json({ error: "Only Trainers or Coaches can claim certification requests" });
-    }
-    const denial = await denyIfOutOfScope(requestId, parseInt(trainerId));
+    const denial = await signOffDenial(requestId, parseInt(trainerId));
     if (denial) return res.status(denial.status).json({ error: denial.error });
 
     const request = await storage.claimCertRequest(requestId, parseInt(trainerId));
@@ -362,31 +531,12 @@ router.post("/cert-requests/:id/claim", async (req, res) => {
   }
 });
 
-/**
- * Shared scope guard for the trainer actions. Returns a denial to send, or null
- * when the actor may proceed.
- */
-async function denyIfOutOfScope(
-  requestId: number,
-  actorId: number,
-): Promise<{ status: number; error: string } | null> {
-  const request = await storage.getCertRequestDetail(requestId);
-  if (!request) return { status: 404, error: "Request not found" };
-  const authority = await trainerAuthority(actorId);
-  if (authority.bypass) return null;
-  const cert = { department: request.certDepartment ?? null, level: request.certLevel };
-  if (!scopeCovers(authority.scopes, cert)) {
-    return { status: 403, error: scopeDenial(cert) };
-  }
-  return null;
-}
-
-router.put("/cert-requests/:id/progress", requireRoles(...TRAINER_COACH), async (req, res) => {
+router.put("/cert-requests/:id/progress", async (req, res) => {
   try {
     const requestId = parseInt(req.params.id);
     const { checklistProgress, notes } = req.body;
     if (!checklistProgress) return res.status(400).json({ error: "checklistProgress is required" });
-    const denial = await denyIfOutOfScope(requestId, req.userId!);
+    const denial = await signOffDenial(requestId, req.userId!);
     if (denial) return res.status(denial.status).json({ error: denial.error });
 
     const request = await storage.updateCertRequestProgress(requestId, checklistProgress, notes);
@@ -403,22 +553,15 @@ router.post("/cert-requests/:id/complete", async (req, res) => {
     const requestId = parseInt(req.params.id);
     const { trainerId } = req.body;
     if (!trainerId) return res.status(400).json({ error: "trainerId is required" });
-    const actorRoles = await getUserRoles(parseInt(trainerId));
-    if (!hasAnyRole(actorRoles, TRAINER_COACH)) {
-      return res.status(403).json({ error: "Only Trainers or Coaches can complete certification requests" });
-    }
-    const denial = await denyIfOutOfScope(requestId, parseInt(trainerId));
+    const denial = await signOffDenial(requestId, parseInt(trainerId));
     if (denial) return res.status(denial.status).json({ error: denial.error });
 
-    // Re-check the level gate at completion: the request may have been filed
-    // before a coach reshuffled the levels, and this is where the certification
-    // actually lands, so it's the last honest place to stop it.
+    // Re-check prerequisites at completion: the request may have been filed
+    // before a coach changed them, or a prerequisite revoked since, and this is
+    // where the certification actually lands.
     const request = await storage.getCertRequestDetail(requestId);
     if (!request) return res.status(404).json({ error: "Request not found" });
-    const gate = await levelGate(request.userId, {
-      department: request.certDepartment ?? null,
-      level: request.certLevel,
-    });
+    const gate = await prerequisiteGate(request.userId, request.certificationId);
     if (!gate.unlocked) return res.status(409).json({ error: gate.reason });
 
     const completed = await storage.completeCertRequest(requestId, parseInt(trainerId));
@@ -435,11 +578,7 @@ router.post("/cert-requests/:id/reject", async (req, res) => {
     const requestId = parseInt(req.params.id);
     const { trainerId, notes } = req.body;
     if (!trainerId) return res.status(400).json({ error: "trainerId is required" });
-    const actorRoles = await getUserRoles(parseInt(trainerId));
-    if (!hasAnyRole(actorRoles, TRAINER_COACH)) {
-      return res.status(403).json({ error: "Only Trainers or Coaches can reject certification requests" });
-    }
-    const denial = await denyIfOutOfScope(requestId, parseInt(trainerId));
+    const denial = await signOffDenial(requestId, parseInt(trainerId));
     if (denial) return res.status(denial.status).json({ error: denial.error });
 
     const request = await storage.rejectCertRequest(requestId, parseInt(trainerId), notes);

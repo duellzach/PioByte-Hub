@@ -251,32 +251,42 @@ router.post("/tasks/bulk", requireRoles(...LEADERSHIP), async (req, res) => {
   }
 });
 
+// Fields a member who is on a task (but isn't leadership) may NOT change: they
+// decide which board the task lives on, who can see it, and its gate. The
+// client PUTs the whole task, so these are reset to the stored value rather
+// than refused — a member's ordinary edit carries them unchanged anyway.
+const LEADER_ONLY_TASK_FIELDS = ["projectId", "deptOnly", "requiredCertificationId", "createdBy", "createdAt"] as const;
+
 router.put("/tasks/:id", async (req, res) => {
   try {
     const id = parseInt(req.params.id);
-    const existing = await storage.getTask(id);
-    if (!existing) return res.status(404).json({ error: "Task not found" });
-    // Non-leaders may only edit a task they're assigned to or contributing on.
-    if (!isLeader(req)) {
-      const onTask = [
-        ...((existing.assignees as number[]) || []),
-        ...((existing.contributors as number[]) || []),
-      ].includes(req.userId!);
-      if (!onTask) {
-        return res.status(403).json({ error: "You can only edit tasks you're assigned to" });
-      }
-    }
-    // Comments/history are merged, not overwritten: stored entries keep their
-    // author, new ones are stamped with this user, and only a leader or the
-    // comment's own author can delete a comment. History is never deletable.
-    const { deletedCommentIds, ...body } = req.body;
     const actorId = req.userId!;
-    if ("comments" in body || deletedCommentIds !== undefined) {
-      body.comments = mergeAuthoredEntries(existing.comments, body.comments, actorId, deletedIds(deletedCommentIds),
-        c => isLeader(req) || String(c.userId) === String(actorId));
-    }
-    if ("history" in body) body.history = mergeAuthoredEntries(existing.history, body.history, actorId);
-    const task = await storage.updateTask(id, body);
+    const leader = isLeader(req);
+    let forbidden = false;
+    // Row-locked so two people commenting at once can't drop each other's
+    // comment (both would otherwise merge against the same stale array).
+    const task = await storage.updateTaskLocked(id, (existing) => {
+      // Non-leaders may only edit a task they're assigned to or contributing on.
+      if (!leader) {
+        const onTask = [
+          ...((existing.assignees as number[]) || []),
+          ...((existing.contributors as number[]) || []),
+        ].map(Number).includes(actorId);
+        if (!onTask) { forbidden = true; return null; }
+      }
+      // Comments/history are merged, not overwritten: stored entries keep their
+      // author, new ones are stamped with this user, and only a leader or the
+      // comment's own author can delete a comment. History is never deletable.
+      const { deletedCommentIds, id: _id, ...body } = req.body || {};
+      if (!leader) for (const f of LEADER_ONLY_TASK_FIELDS) delete (body as any)[f];
+      if ("comments" in body || deletedCommentIds !== undefined) {
+        body.comments = mergeAuthoredEntries(existing.comments, body.comments, actorId, deletedIds(deletedCommentIds),
+          c => leader || String(c.userId) === String(actorId));
+      }
+      if ("history" in body) body.history = mergeAuthoredEntries(existing.history, body.history, actorId);
+      return body;
+    });
+    if (forbidden) return res.status(403).json({ error: "You can only edit tasks you're assigned to" });
     if (!task) return res.status(404).json({ error: "Task not found" });
     res.json(task);
   } catch (error) {

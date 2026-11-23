@@ -17,12 +17,20 @@ const isProduction = process.env.NODE_ENV === "production";
 export const SESSION_SECRET =
   process.env.SESSION_SECRET || (isProduction ? "" : "dev-only-insecure-session-secret");
 
-export type MemberToken = { kind: "member"; userId: number; roles: string[] };
-export type GuestToken = { kind: "guest"; eventId: number };
+// `roles` is kept for older clients/tokens but is NOT trusted: authenticate
+// re-reads roles from the database (server/services/authCache.ts). `tv` is the
+// user's token_version at sign-in; bumping it (password change) ends every
+// session signed before. Guest tokens carry the guest_tokens row id (`gid`) so
+// deactivating the PIN ends them, and live only GUEST_TTL.
+export type MemberToken = { kind: "member"; userId: number; roles: string[]; tv?: number };
+export type GuestToken = { kind: "guest"; eventId: number; gid?: number };
 export type SessionToken = MemberToken | GuestToken;
 
+const GUEST_TTL = "3d";
+export const GUEST_COOKIE_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+
 export function signSession(payload: SessionToken): string {
-  return jwt.sign(payload, SESSION_SECRET, { expiresIn: SESSION_TTL });
+  return jwt.sign(payload, SESSION_SECRET, { expiresIn: payload.kind === "guest" ? GUEST_TTL : SESSION_TTL });
 }
 
 export function verifySession(token: string | undefined | null): SessionToken | null {
@@ -60,11 +68,19 @@ export async function hashPassword(plain: string): Promise<string> {
  * compare directly and signal (via `needsRehash`) that the caller should
  * re-store it as a hash on successful login.
  */
+// A real bcrypt hash of a random value, compared against when the username
+// doesn't exist so a miss takes as long as a wrong password (no user
+// enumeration by timing).
+const DUMMY_HASH = bcrypt.hashSync(`no-such-user-${Math.random()}`, BCRYPT_ROUNDS);
+
 export async function verifyPassword(
   plain: string,
   stored: string | null | undefined,
 ): Promise<{ ok: boolean; needsRehash: boolean }> {
-  if (!stored) return { ok: false, needsRehash: false };
+  if (!stored) {
+    await bcrypt.compare(plain, DUMMY_HASH);
+    return { ok: false, needsRehash: false };
+  }
   if (isHashed(stored)) {
     return { ok: await bcrypt.compare(plain, stored), needsRehash: false };
   }
@@ -81,6 +97,6 @@ export async function verifyPassword(
 /** Strip the password field from a user object before sending it to a client. */
 export function sanitizeUser<T extends { password?: unknown }>(user: T): Omit<T, "password"> {
   if (!user) return user;
-  const { password, ...rest } = user as any;
+  const { password, tokenVersion, ...rest } = user as any;
   return rest;
 }

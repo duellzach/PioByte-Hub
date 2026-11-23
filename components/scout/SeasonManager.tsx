@@ -1,3 +1,7 @@
+import { errorMessage } from '../../utils/errors';
+import { confirmDialog } from '../ui/feedback';
+import Modal from '../ui/Modal';
+import { useDirty, useGuardedClose } from '../ui/unsaved';
 import React, { useState, useEffect } from 'react';
 import { X, Plus, Star, Pencil, Trash2, Settings2, Loader2, CheckCircle2 } from 'lucide-react';
 import { api } from '../../services/api';
@@ -23,6 +27,7 @@ const SeasonManager: React.FC<Props> = ({ onClose, onChanged }) => {
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Partial<SeasonRow> | null>(null); // create/edit form
   const [builder, setBuilder] = useState<{ seasonId: number; seasonName: string; kind: ScoutKind } | null>(null);
+  const close = useGuardedClose(useDirty(editing, !!editing), onClose, 'The season you were editing hasn\'t been saved.');
 
   const load = async () => {
     setLoading(true);
@@ -49,7 +54,7 @@ const SeasonManager: React.FC<Props> = ({ onClose, onChanged }) => {
       await load();
       onChanged?.();
     } catch (e: any) {
-      setError(e?.message || 'Failed to save season');
+      setError(errorMessage(e, 'Failed to save season'));
     }
   };
 
@@ -58,28 +63,29 @@ const SeasonManager: React.FC<Props> = ({ onClose, onChanged }) => {
       await api.seasons.update(id, { active: true });
       await load();
       onChanged?.();
-    } catch (e: any) { setError(e?.message || 'Failed to set active season'); }
+    } catch (e: any) { setError(errorMessage(e, 'Failed to set active season')); }
   };
 
   const remove = async (id: number) => {
-    if (!window.confirm('Delete this season? This is blocked if any events are assigned to it.')) return;
+    if (!(await confirmDialog({ title: 'Delete this season?', message: "This won't work while any events are assigned to it.", confirmLabel: 'Delete', danger: true }))) return;
     setError(null);
     try {
       await api.seasons.delete(id);
       await load();
       onChanged?.();
-    } catch (e: any) { setError(e?.message || 'Cannot delete season'); }
+    } catch (e: any) { setError(errorMessage(e, 'Cannot delete season')); }
   };
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[115] flex items-center justify-center p-4 animate-in fade-in duration-300">
+    <>
+    <Modal onClose={close} z={115} label="Seasons">
       <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[32px] w-full max-w-2xl max-h-[92vh] overflow-auto shadow-2xl border-t-8 border-slate-900">
         <div className="sticky top-0 bg-white dark:bg-slate-800 p-6 border-b border-slate-100 dark:border-slate-700 flex justify-between items-center z-10">
           <div>
             <h2 className="text-xl font-black text-slate-900 dark:text-white tracking-tighter uppercase">Scouting Seasons</h2>
             <p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest mt-0.5">Define games & customize templates</p>
           </div>
-          <button onClick={onClose} className="p-2 bg-slate-50 dark:bg-slate-700 text-slate-400 hover:text-red-600 rounded-xl transition-all"><X size={20} /></button>
+          <button onClick={close} aria-label="Close" className="p-2 bg-slate-50 dark:bg-slate-700 text-slate-400 hover:text-red-600 rounded-xl transition-all"><X size={20} /></button>
         </div>
 
         <div className="p-6 space-y-3">
@@ -155,6 +161,7 @@ const SeasonManager: React.FC<Props> = ({ onClose, onChanged }) => {
           )}
         </div>
       </div>
+    </Modal>
 
       {builder && (
         <TemplateBuilder
@@ -164,7 +171,7 @@ const SeasonManager: React.FC<Props> = ({ onClose, onChanged }) => {
           onClose={() => setBuilder(null)}
         />
       )}
-    </div>
+    </>
   );
 };
 

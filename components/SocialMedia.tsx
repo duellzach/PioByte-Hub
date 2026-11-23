@@ -1,3 +1,5 @@
+import { errorMessage } from '../utils/errors';
+import { confirmDialog } from './ui/feedback';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PenSquare, Inbox, CalendarDays, Link2, FileText, Loader2, AlertTriangle, CheckCircle2, Unplug, RefreshCw } from 'lucide-react';
@@ -67,7 +69,7 @@ const SocialMedia: React.FC<Props> = ({ currentUser }) => {
       if (s.isCoach) setQueueCount((await api.social.list('queue')).length);
       setLoadError('');
     } catch (e: any) {
-      setLoadError(e?.message || 'Could not load.');
+      setLoadError(errorMessage(e, 'Could not load.'));
     } finally {
       setLoading(false);
     }
@@ -208,14 +210,14 @@ const AccountsPanel: React.FC<{ status: SocialStatus; onChanged: (m?: string) =>
   const connect = () => { window.location.href = '/api/social/meta/connect'; };
 
   const disconnect = async (id: number, name: string) => {
-    if (!confirm(`Disconnect ${name}? Scheduled posts to it will fail until it's connected again.`)) return;
+    if (!(await confirmDialog({ title: `Disconnect ${name}?`, message: "Scheduled posts to it will fail until it's connected again.", confirmLabel: 'Disconnect', danger: true }))) return;
     setBusy(id);
     setError('');
     try {
       await api.social.disconnect(id);
       onChanged(`Disconnected ${name}.`);
     } catch (e: any) {
-      setError(e?.message || 'Could not disconnect.');
+      setError(errorMessage(e, 'Could not disconnect.'));
     } finally {
       setBusy(null);
     }
@@ -291,7 +293,7 @@ const TokenConnect: React.FC<{ onChanged: (m?: string) => void }> = ({ onChanged
       setToken('');
       onChanged(`Connected ${r.pages} Facebook Page${r.pages === 1 ? '' : 's'}${r.instagram ? ` and ${r.instagram} Instagram account${r.instagram === 1 ? '' : 's'}` : ''}.`);
     } catch (e: any) {
-      setError(e?.message || 'Could not connect with that token.');
+      setError(errorMessage(e, 'Could not connect with that token.'));
     } finally {
       setBusy(false);
     }

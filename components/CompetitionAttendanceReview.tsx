@@ -1,3 +1,4 @@
+import { errorMessage } from '../utils/errors';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Check, ChevronDown, ChevronUp, Clock3, FileClock, Link2, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api } from '../services/api';
@@ -101,7 +102,7 @@ const CompetitionAttendanceReview: React.FC<{ onMutation?: () => void }> = ({ on
       if (!matchesDecisions(freshPreview.decisions, requested)) setError('The server preview did not reflect all selected decisions. Review again before applying.');
     } catch (e: any) {
       if (requestId !== previewRequest.current) return;
-      setError(e?.status === 409 ? 'The attendance records changed while reviewing. Reload to get a fresh preview.' : e?.message || 'Could not calculate the selected review.');
+      setError(e?.status === 409 ? 'The attendance records changed while reviewing. Reload to get a fresh preview.' : errorMessage(e, 'Could not calculate the selected review.'));
     } finally {
       if (requestId === previewRequest.current) setPreviewLoading(false);
     }
@@ -126,7 +127,7 @@ const CompetitionAttendanceReview: React.FC<{ onMutation?: () => void }> = ({ on
       await reload(true);
       onMutation?.();
     } catch (e: any) {
-      setError(e?.status === 409 ? 'The event link changed. Reload and verify the current identity.' : e?.message || 'Could not save the event link.');
+      setError(e?.status === 409 ? 'The event link changed. Reload and verify the current identity.' : errorMessage(e, 'Could not save the event link.'));
     } finally { setSavingLink(false); }
   };
 
@@ -148,7 +149,7 @@ const CompetitionAttendanceReview: React.FC<{ onMutation?: () => void }> = ({ on
     } catch (e: any) {
       setPreviewValid(false);
       if (e?.status === 409) setError('This preview is stale because attendance changed. Nothing was applied. Reload and review the new evidence.');
-      else setError(e?.message || 'Could not apply the attendance review.');
+      else setError(errorMessage(e, 'Could not apply the attendance review.'));
     } finally { setApplying(false); }
   };
 

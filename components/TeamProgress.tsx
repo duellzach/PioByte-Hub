@@ -1,3 +1,4 @@
+import { errorMessage } from '../utils/errors';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Target, Loader2, CheckSquare, Square, BarChart2 } from 'lucide-react';
 import { api } from '../services/api';
@@ -92,7 +93,7 @@ const TeamProgress: React.FC<Props> = ({ isCoach, onOpenStudent }) => {
   useEffect(() => {
     api.requirements.team()
       .then(setRows)
-      .catch(e => { setRows([]); setError(e?.message || 'Could not load team progress'); });
+      .catch(e => { setRows([]); setError(errorMessage(e, 'Could not load team progress')); });
   }, []);
 
   const table = useMemo(() => {
@@ -128,7 +129,7 @@ const TeamProgress: React.FC<Props> = ({ isCoach, onOpenStudent }) => {
         },
       }));
     } catch (e: any) {
-      setError(e?.message || 'Could not update checklist');
+      setError(errorMessage(e, 'Could not update checklist'));
     } finally {
       setSaving(null);
     }

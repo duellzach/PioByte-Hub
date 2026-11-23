@@ -1,5 +1,6 @@
 import type { AvailableTask, GeneralTask, MemberProductivity, ProductivityDeepDive } from '../types';
 import type { DepartmentUsageMap } from '../shared/departments';
+import type { CrewOutcome } from '../shared/crew';
 
 const API_BASE = '/api';
 
@@ -382,6 +383,11 @@ export const api = {
       apiRequest<void>(`/certifications/${id}?requesterId=${requesterId}`, { method: 'DELETE' }),
     getCertifiedUsers: (id: number) => apiRequest<any[]>(`/certifications/${id}/certified-users`),
     getTrainers: (id: number) => apiRequest<any[]>(`/certifications/${id}/trainers`),
+    submitQuiz: (id: number, answers: number[]) =>
+      apiRequest<{ score: number; total: number; passed: boolean; missed: number[]; retryAt: string | null }>(
+        `/certifications/${id}/quiz-attempts`, { method: 'POST', body: JSON.stringify({ answers }) }),
+    getUnlocks: (id: number) =>
+      apiRequest<{ tasks: { id: number; title: string; status: string; projectId: number }[] }>(`/certifications/${id}/unlocks`),
     // Server-computed lock state + badges. The gate is enforced server-side, so
     // the client reads it rather than re-deriving it.
     getProgress: (userId?: number) =>
@@ -426,8 +432,8 @@ export const api = {
       const qs = params.toString();
       return apiRequest<any[]>(`/cert-requests${qs ? `?${qs}` : ''}`);
     },
-    create: (userId: number, certId: number) =>
-      apiRequest<any>('/cert-requests', { method: 'POST', body: JSON.stringify({ userId, certId }) }),
+    create: (userId: number, certId: number, evidence?: string) =>
+      apiRequest<any>('/cert-requests', { method: 'POST', body: JSON.stringify({ userId, certId, evidence }) }),
     claim: (requestId: number, trainerId: number) =>
       apiRequest<any>(`/cert-requests/${requestId}/claim`, { method: 'POST', body: JSON.stringify({ trainerId }) }),
     updateProgress: (requestId: number, checklistProgress: any[], notes?: string) =>
@@ -544,13 +550,16 @@ export const api = {
     // own. Valid at check-in and at any point during an open session.
     setWorkingOn: (id: number, userId: number, taskId?: number | null, generalTaskId?: number | null) =>
       apiRequest<Record<string, unknown>>(`/time-entries/${id}/set-working-on`, { method: 'PATCH', body: JSON.stringify({ userId, taskId, generalTaskId }) }),
+    /** Leader puts a group on one task: checks in whoever isn't here, moves whoever is. */
+    crew: (target: { taskId: number } | { generalTaskId: number }, userIds: number[]) =>
+      apiRequest<{ title: string; outcomes: CrewOutcome[] }>('/time-entries/crew', { method: 'POST', body: JSON.stringify({ ...target, userIds }) }),
   },
   generalTasks: {
     getAll: (includeArchived = false, requesterId?: number) =>
       apiRequest<GeneralTask[]>(`/general-tasks${includeArchived ? `?includeArchived=true&requesterId=${requesterId ?? ''}` : ''}`),
-    create: (name: string, description: string, createdBy: number) =>
-      apiRequest<GeneralTask>('/general-tasks', { method: 'POST', body: JSON.stringify({ name, description, createdBy }) }),
-    update: (id: number, data: { name?: string; description?: string; active?: boolean }, updatedBy: number) =>
+    create: (name: string, description: string, createdBy: number, forLeadership = false) =>
+      apiRequest<GeneralTask>('/general-tasks', { method: 'POST', body: JSON.stringify({ name, description, createdBy, forLeadership }) }),
+    update: (id: number, data: { name?: string; description?: string; active?: boolean; forLeadership?: boolean }, updatedBy: number) =>
       apiRequest<GeneralTask>(`/general-tasks/${id}`, { method: 'PUT', body: JSON.stringify({ ...data, updatedBy }) }),
     delete: (id: number, deletedBy: number) =>
       apiRequest<void>(`/general-tasks/${id}`, { method: 'DELETE', body: JSON.stringify({ deletedBy }) }),

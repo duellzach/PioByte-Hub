@@ -1,3 +1,5 @@
+import Modal from '../ui/Modal';
+import { useDirty, useGuardedClose } from '../ui/unsaved';
 import React from 'react';
 import { Plus, X, Trophy, MapPin, Calendar, Check, AlertCircle, Brain, Copy, Download, Layers } from 'lucide-react';
 
@@ -33,6 +35,7 @@ const ScoutEventList: React.FC<ScoutEventListProps> = ({
   onSetGeminiModal, onSetCopiedGemini,
   seasons = [], onManageSeasons, seasonFilter = 'all', onSeasonFilterChange,
 }) => {
+  const closeEventForm = useGuardedClose(useDirty(eventForm, showEventForm), onCloseEventForm);
   return (
     <div className="space-y-6 md:space-y-8 animate-in fade-in duration-500">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -124,14 +127,14 @@ const ScoutEventList: React.FC<ScoutEventListProps> = ({
       )}
 
       {showEventForm && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[110] flex items-center justify-center p-4 animate-in fade-in duration-300">
+        <Modal onClose={closeEventForm} z={110} label="New event">
           <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[40px] w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 md:p-12 shadow-2xl border-t-8 border-teamColor">
             <div className="flex justify-between items-start mb-6 md:mb-10">
               <div>
                 <h2 className="text-xl md:text-3xl font-black text-slate-900 dark:text-white tracking-tighter uppercase">New Event</h2>
                 <p className="text-[10px] md:text-xs text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest mt-1">Create a tournament event</p>
               </div>
-              <button onClick={onCloseEventForm} className="p-2 md:p-3 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 rounded-xl transition-all">
+              <button onClick={closeEventForm} aria-label="Close" className="p-2 md:p-3 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 rounded-xl transition-all">
                 <X size={20} />
               </button>
             </div>
@@ -199,11 +202,11 @@ const ScoutEventList: React.FC<ScoutEventListProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {geminiModal.open && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[200] flex items-end sm:items-center justify-center p-4">
+        <Modal onClose={() => onSetGeminiModal({ open: false, text: '', matchLabel: '' })} z={200} sheet label="Gemini report">
           <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
             <div className="flex items-center justify-between p-6 border-b border-slate-100 dark:border-slate-700">
               <div className="flex items-center gap-3">
@@ -257,7 +260,7 @@ const ScoutEventList: React.FC<ScoutEventListProps> = ({
               </div>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

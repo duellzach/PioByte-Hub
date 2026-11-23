@@ -54,11 +54,13 @@ async function parse(res: Response): Promise<any> {
 
 // The token is optional: the OAuth exchange endpoints authenticate with the
 // app id/secret, and Meta rejects a request carrying an empty access_token.
+const GRAPH_TIMEOUT_MS = 30_000;
+
 export async function graphGet(path: string, params: Record<string, string>, token?: string): Promise<any> {
   const url = new URL(`${base()}/${path}`);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   if (token) url.searchParams.set("access_token", token);
-  return parse(await fetch(url, { method: "GET" }));
+  return parse(await fetch(url, { method: "GET", signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS) }));
 }
 
 export async function graphPost(
@@ -71,6 +73,7 @@ export async function graphPost(
   if (token) body.set("access_token", token);
   return parse(await fetch(`${base(opts.video)}/${path}`, {
     method: "POST",
+    signal: AbortSignal.timeout(opts.video ? 120_000 : GRAPH_TIMEOUT_MS),
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
   }));
@@ -79,5 +82,5 @@ export async function graphPost(
 export async function graphDelete(path: string, token: string): Promise<any> {
   const url = new URL(`${base()}/${path}`);
   url.searchParams.set("access_token", token);
-  return parse(await fetch(url, { method: "DELETE" }));
+  return parse(await fetch(url, { method: "DELETE", signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS) }));
 }

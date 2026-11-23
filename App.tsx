@@ -1,3 +1,7 @@
+import { SkeletonPage } from './components/ui/Skeleton';
+import { toast } from './components/ui/feedback';
+import { errorMessage } from './utils/errors';
+import Modal from './components/ui/Modal';
 import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AppState, User, Project, Task, Role, Department, TaskStatus, Priority, Notification, Announcement, TimeEntry } from './types';
@@ -14,6 +18,10 @@ import { TeamSettingsContext, TeamSettingsData, DEFAULT_TEAM_SETTINGS } from './
 import { hasAnyRole } from './shared/roles';
 import { SOCIAL_SUBMIT_ROLES } from './shared/social';
 
+// A PIN session's pseudo-role. Deliberately not in the Role enum, which role
+// pickers iterate — so it's typed as a Role here instead.
+const GUEST_ROLE = 'Guest' as Role;
+
 const ControlPanel = lazy(() => import('./components/ControlPanel'));
 
 const Home = lazy(() => import('./components/Home'));
@@ -28,14 +36,8 @@ const Resources = lazy(() => import('./components/Resources'));
 const Fundraising = lazy(() => import('./components/Fundraising'));
 const SocialMedia = lazy(() => import('./components/SocialMedia'));
 
-const PageLoader = () => (
-  <div className="flex items-center justify-center min-h-[60vh]">
-    <div className="flex flex-col items-center gap-3">
-      <div className="w-8 h-8 border-2 border-teamColor border-t-transparent rounded-full animate-spin" />
-      <p className="text-xs font-black text-slate-400 uppercase tracking-widest">Loading</p>
-    </div>
-  </div>
-);
+// Shown while a page's code loads: the rough shape of a page, so nothing jumps.
+const PageLoader = () => <SkeletonPage label="Loading page" />;
 
 const App: React.FC = () => {
   const [state, setState] = useState<AppState>({
@@ -271,7 +273,7 @@ const App: React.FC = () => {
               id: 'guest',
               name: g?.label || 'Guest',
               username: 'guest',
-              roles: ['Guest'],
+              roles: [GUEST_ROLE],
               departments: [],
               guestEventId: me.eventId,
             },
@@ -296,10 +298,10 @@ const App: React.FC = () => {
     try {
       await api.seed();
       await fetchData();
-      alert("Database seeded successfully! Log in as 'coach_mentor' or 'captain10991' with password 'changeme'.");
+      toast.success("Database seeded. Log in as 'coach_mentor' or 'captain10991' with password 'changeme'.");
     } catch (e) {
       console.error("Seeding failed", e);
-      alert("Seeding failed. Please try again.");
+      toast.error(errorMessage(e, 'Seeding failed. Please try again.'));
     }
   };
 
@@ -406,7 +408,7 @@ const App: React.FC = () => {
       setIsLoggedIn(true);
       localStorage.setItem('frc_hub_active_user', mappedUser.id);
     } catch (error: any) {
-      alert(error?.message || 'Invalid credentials.');
+      toast.error(errorMessage(error, 'Invalid credentials.'));
     }
   };
 
@@ -422,7 +424,7 @@ const App: React.FC = () => {
           id: 'guest',
           name: g.label || 'Guest',
           username: 'guest',
-          roles: ['Guest'],
+          roles: [GUEST_ROLE],
           departments: [],
           guestEventId: g.eventId,
         },
@@ -431,7 +433,7 @@ const App: React.FC = () => {
       setIsLoggedIn(true);
       setTimeout(() => { window.location.hash = '#/scout'; }, 50);
     } catch (err: any) {
-      setGuestLoginError(err?.message || 'Invalid or expired PIN. Check with the team that shared it.');
+      setGuestLoginError(errorMessage(err, 'Invalid or expired PIN. Check with the team that shared it.'));
     } finally {
       setGuestLoading(false);
     }
@@ -546,7 +548,7 @@ const App: React.FC = () => {
     );
   }
 
-  const isGuest = state.currentUser?.roles?.includes('Guest') ?? false;
+  const isGuest = state.currentUser?.roles?.includes(GUEST_ROLE) ?? false;
   const unreadCount = state.notifications.filter(n => n.toUserId === state.currentUser?.id && !n.read).length;
   
   const activeProjects = state.projects.filter(p => !p.archived && p.showInWarRoom !== false);
@@ -574,7 +576,7 @@ const App: React.FC = () => {
   return (
     <TeamSettingsContext.Provider value={{ settings: teamSettings, setSettings: setTeamSettings }}>
     <HashRouter>
-      <Layout user={state.currentUser} notificationsCount={unreadCount} onLogout={handleLogout} isSynced={isCloudSynced} stats={layoutStats} darkMode={darkMode} onToggleDarkMode={() => setDarkMode(!darkMode)}>
+      <Layout user={state.currentUser} notificationsCount={unreadCount} onLogout={handleLogout} isSynced={isCloudSynced} stats={layoutStats} darkMode={darkMode} onToggleDarkMode={() => setDarkMode(!darkMode)} search={{ state, onOpenTask: setActiveTaskModal }}>
         <ErrorBoundary>
           <Suspense fallback={<PageLoader />}>
             <Routes>
@@ -669,7 +671,7 @@ const App: React.FC = () => {
                     try {
                       await api.users.delete(parseInt(id));
                     } catch (e) {
-                      alert(e instanceof Error ? e.message : 'Could not delete this member.');
+                      toast.error(errorMessage(e, 'Could not delete this member.'));
                     }
                     await fetchData();
                   }}
@@ -773,11 +775,12 @@ const App: React.FC = () => {
           const bgColor = alert.type === 'safety' ? 'bg-red-50 dark:bg-red-900/20' : alert.type === 'urgent' ? 'bg-orange-50 dark:bg-orange-900/20' : 'bg-blue-50 dark:bg-blue-900/20';
           const Icon = alert.type === 'safety' ? ShieldAlert : alert.type === 'urgent' ? AlertTriangle : Bell;
           return (
-            <div className="fixed inset-0 z-[500] bg-black/90 backdrop-blur-sm flex items-center justify-center p-6 animate-in fade-in duration-300">
+            <Modal onClose={() => dismissAlert(alert.id)} dismissible={false} tone="urgent" z={500} label="Team alert">
               <div className={`bg-white dark:bg-slate-800 rounded-3xl w-full max-w-lg p-8 text-center shadow-2xl border-t-8 ${borderColor}`}>
                 <div className="flex justify-end mb-2">
                   <button
                     onClick={() => dismissAlert(alert.id)}
+                    aria-label="Dismiss alert"
                     className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-600 transition-all"
                   >
                     <X size={20} />
@@ -802,7 +805,7 @@ const App: React.FC = () => {
                   Dismiss
                 </button>
               </div>
-            </div>
+            </Modal>
           );
         })()}
       </Layout>

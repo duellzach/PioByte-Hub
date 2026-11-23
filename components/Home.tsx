@@ -1,3 +1,6 @@
+import { confirmDialog } from './ui/feedback';
+import Modal from './ui/Modal';
+import { useDirty, useGuardedClose } from './ui/unsaved';
 
 import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { AppState, Task, Notification, TaskStatus, Role, Announcement, Department, Comment } from '../types';
@@ -27,7 +30,7 @@ interface HomeProps {
 
 const Home: React.FC<HomeProps> = ({ state, onTaskClick, onClearNotification, onAddAnnouncement, onUpdateAnnouncement, onDeleteAnnouncement, onNotify }) => {
   const { settings } = useTeamSettings();
-  const { fmtDate, fmtTime } = useTeamTime();
+  const { fmtDate, fmtTime, fmtDateTime } = useTeamTime();
   const user = state.currentUser;
   const navigate = useNavigate();
   const [isBroadcasting, setIsBroadcasting] = useState(false);
@@ -38,23 +41,28 @@ const Home: React.FC<HomeProps> = ({ state, onTaskClick, onClearNotification, on
   
   const [newComment, setNewComment] = useState('');
   const [mentionFilter, setMentionFilter] = useState<string | null>(null);
+  const broadcastDirty = useDirty(broadcastText, isBroadcasting);
+  const closeBroadcast = useGuardedClose(broadcastDirty, () => setIsBroadcasting(false));
+  const threadDirty = useDirty(newComment, !!selectedAnnouncement);
+  const closeThread = useGuardedClose(threadDirty, () => setSelectedAnnouncement(null), 'Your comment hasn\'t been posted.');
   const commentInputRef = useRef<HTMLInputElement>(null);
 
   const isMuted = user?.muted === true;
   const isCoach = user?.roles.includes(Role.Coach);
 
-  const deleteAnnouncementComment = (commentId: string) => {
-    if (!selectedAnnouncement || !confirm('Delete this comment?')) return;
+  const deleteAnnouncementComment = async (commentId: string) => {
+    if (!selectedAnnouncement || !(await confirmDialog({ title: 'Delete this comment?', confirmLabel: 'Delete', danger: true }))) return;
     const updatedAnn = {
       ...selectedAnnouncement,
       comments: selectedAnnouncement.comments?.filter(c => c.id !== commentId) || []
     };
-    onUpdateAnnouncement(updatedAnn);
+    // The server merges comments and only deletes ids it's explicitly told to.
+    onUpdateAnnouncement({ ...updatedAnn, deletedCommentIds: [commentId] } as Announcement);
     setSelectedAnnouncement(updatedAnn);
   };
 
-  const handleDeleteAnnouncement = (annId: string) => {
-    if (!confirm('Delete this announcement? This cannot be undone.')) return;
+  const handleDeleteAnnouncement = async (annId: string) => {
+    if (!(await confirmDialog({ title: 'Delete this announcement?', message: 'This cannot be undone.', confirmLabel: 'Delete', danger: true }))) return;
     onDeleteAnnouncement(annId);
     if (selectedAnnouncement?.id === annId) {
       setSelectedAnnouncement(null);
@@ -623,7 +631,16 @@ const Home: React.FC<HomeProps> = ({ state, onTaskClick, onClearNotification, on
                     <p className="text-sm font-black text-slate-900 dark:text-white uppercase">
                       {isBroadcast ? 'Briefing Mention' : isInvite ? 'Event Invite' : social ? (social.tab === 'review' ? 'Post to Review' : 'Social Post') : 'Mission Mention'}
                     </p>
-                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500">{fmtTime(n.timestamp)}</span>
+                    <time
+                      dateTime={new Date(n.timestamp).toISOString()}
+                      className="text-[10px] font-bold text-slate-400 dark:text-slate-500 whitespace-nowrap ml-2"
+                    >
+                      {fmtDateTime(n.timestamp, {
+                        weekday: 'short', month: 'short', day: 'numeric',
+                        ...(new Date(n.timestamp).getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
+                        hour: 'numeric', minute: '2-digit',
+                      })}
+                    </time>
                   </div>
                   <p className="text-slate-500 dark:text-slate-400 text-sm mb-4 leading-relaxed italic">
                     <span className="font-bold text-slate-900 dark:text-white not-italic">@{state.users.find(u => String(u.id) === String(n.fromUserId))?.username || 'System'}</span>: "{messageText.length > 80 ? messageText.substring(0, 80) + '...' : messageText}"
@@ -721,7 +738,7 @@ const Home: React.FC<HomeProps> = ({ state, onTaskClick, onClearNotification, on
       </section>
 
       {selectedAnnouncement && (
-         <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[110] flex items-center justify-center p-6 animate-in fade-in duration-300">
+         <Modal onClose={closeThread} z={110} label="Announcement discussion">
           <div className="bg-white dark:bg-slate-800 rounded-[40px] w-full max-w-2xl h-[80vh] flex flex-col shadow-2xl overflow-hidden border-t-8 border-teamColor">
              <div className="p-8 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
                 <div>
@@ -738,7 +755,7 @@ const Home: React.FC<HomeProps> = ({ state, onTaskClick, onClearNotification, on
                       <Trash2 size={20} />
                     </button>
                   )}
-                  <button onClick={() => setSelectedAnnouncement(null)} className="p-3 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 rounded-xl transition-all">
+                  <button onClick={closeThread} aria-label="Close" className="p-3 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 rounded-xl transition-all">
                     <X size={24} />
                   </button>
                 </div>
@@ -835,19 +852,19 @@ const Home: React.FC<HomeProps> = ({ state, onTaskClick, onClearNotification, on
                 </div>
              </div>
           </div>
-         </div>
+         </Modal>
       )}
 
       {/* Broadcast Create Modal */}
       {isBroadcasting && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[100] flex items-center justify-center p-6 animate-in fade-in duration-300">
+        <Modal onClose={closeBroadcast} z={100} label="New broadcast">
           <div className="bg-white dark:bg-slate-800 rounded-[40px] w-full max-w-xl p-12 shadow-2xl border-t-8 border-teamColor">
             <div className="flex justify-between items-start mb-8">
               <div>
                 <h2 className="text-3xl font-black text-slate-900 dark:text-white tracking-tighter uppercase">Initialize Broadcast</h2>
                 <p className="text-xs text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest mt-1">Operational Intel Transmission</p>
               </div>
-              <button onClick={() => setIsBroadcasting(false)} className="p-3 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 rounded-xl transition-all">
+              <button onClick={closeBroadcast} aria-label="Close" className="p-3 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 rounded-xl transition-all">
                 <X size={24} />
               </button>
             </div>
@@ -909,7 +926,7 @@ const Home: React.FC<HomeProps> = ({ state, onTaskClick, onClearNotification, on
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

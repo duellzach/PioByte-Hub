@@ -34,7 +34,7 @@ import productivityRouter from "./routes/productivity";
 import seasonsRouter from "./routes/seasons";
 import { privacyPolicy } from "./routes/privacy";
 import socialRouter from "./routes/social";
-import { ensurePreTrafficSchema, runBootMigrations } from "./bootMigrations";
+import { ensurePreTrafficSchema, runSchemaMigrations, runDataMigrations } from "./bootMigrations";
 import { startSocialWorker } from "./social/worker";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -90,8 +90,10 @@ async function initializeDatabase() {
     console.warn("Auto-seed skipped:", e);
   }
 
-  // Tables that routes query unconditionally must exist before traffic.
+  // Tables that routes query unconditionally must exist before traffic, and so
+  // must every additive column the routes select.
   await ensurePreTrafficSchema();
+  await runSchemaMigrations();
 }
 
 // Last-resort safety net. Node exits on an unhandled promise rejection, and
@@ -109,6 +111,20 @@ const isProduction = process.env.NODE_ENV === "production";
 app.set("trust proxy", 1);
 
 app.use(compression());
+
+// Baseline security headers. Deliberately not a full script/style CSP — the app
+// loads Google Fonts, data:/blob: images and third-party media, and a wrong CSP
+// breaks pages silently. These block the cheap attacks: being framed by another
+// site (clickjacking on approve/delete buttons), MIME sniffing, plugin content,
+// <base> hijacking, and leaking full URLs in the Referer header.
+app.use((_req, res, next) => {
+  res.setHeader("Content-Security-Policy", "frame-ancestors 'self'; object-src 'none'; base-uri 'self'");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (isProduction) res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
+  next();
+});
 // Same-origin in production (server serves the client); allow the Vite dev
 // origin with credentials in development only.
 if (isProduction) {
@@ -205,7 +221,7 @@ initializeDatabase().then(() => {
     // Idempotent schema/data maintenance — shared with `npm run db:ensure`,
     // which the post-merge hook runs so the workspace database always matches
     // what production creates at boot (see server/bootMigrations.ts).
-    await runBootMigrations();
+    await runDataMigrations();
     try {
       await getTeamTimezone(); // warm the cache and surface any DB issue at boot
     } catch (e) {

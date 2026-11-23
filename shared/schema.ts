@@ -16,6 +16,9 @@ export const users = pgTable("users", {
   hourRequirementOverrides: jsonb("hour_requirement_overrides").$type<Record<string, number>>(),
   // Up to three user_badges ids the member chose to show off first.
   featuredBadgeIds: jsonb("featured_badge_ids").$type<number[]>().notNull().default([]),
+  // Bumped on password change; sessions signed at an older version are rejected
+  // (server/middleware/auth.ts).
+  tokenVersion: integer("token_version").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
@@ -107,6 +110,9 @@ export const generalTasks = pgTable("general_tasks", {
   name: text("name").notNull(),
   description: text("description").notNull().default(""),
   active: boolean("active").notNull().default(true),
+  // "Managing work" defaults: pinned at the top of a Coach's/Captain's own
+  // check-in and hidden from everyone else (see shared/crew.ts).
+  forLeadership: boolean("for_leadership").notNull().default(false),
   createdBy: integer("created_by").notNull().references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
@@ -454,6 +460,16 @@ export const certifications = pgTable("safety_certifications", {
   // Same jsonb shape as projects.links / tasks.attachments, so the existing
   // components/ProjectLinks.tsx helpers render these unchanged.
   links: jsonb("links").$type<{ id: string; label: string; url: string; type: string }[]>().notNull().default([]),
+  // Certifications a student must hold before requesting this one. Any
+  // department, any level: levels group certs, prerequisites gate them.
+  // Unknown ids (a deleted cert) are ignored by the gate and stripped on delete.
+  prerequisiteIds: jsonb("prerequisite_ids").$type<number[]>().notNull().default([]),
+  // 'tool' = a sign-off that clears you to use equipment (the original meaning);
+  // 'skill' = a competency built up over time, shown with evidence of the work.
+  kind: text("kind").notNull().default("tool"),
+  // Multiple-choice quiz a student must pass before requesting a SKILL's
+  // verbal test. answerIndex never leaves the server for non-authors.
+  quiz: jsonb("quiz").$type<{ question: string; choices: string[]; answerIndex: number }[]>().notNull().default([]),
   createdBy: integer("created_by").notNull().references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
@@ -478,6 +494,9 @@ export const certificationRequests = pgTable("certification_requests", {
   // what the trainer UI has always written (the old `{id,completed}[]` did not).
   checklistProgress: jsonb("checklist_progress").$type<{ item: string; completed: boolean }[]>().notNull().default([]),
   notes: text("notes"),
+  // Student-supplied when requesting: a link or short note pointing at their
+  // work (a trained model, a notebook, a PR). Mostly used by skill certs.
+  evidence: text("evidence"),
   requestedAt: timestamp("requested_at", { withTimezone: true }).default(sql`CURRENT_TIMESTAMP`).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).default(sql`CURRENT_TIMESTAMP`).notNull(),
 }, (t) => ({
@@ -517,6 +536,19 @@ export type InsertTrainerScope = typeof trainerScopes.$inferInsert;
 // badges need no definition row: their label, color and icon are derived from
 // the department and level. Archived rather than deleted so awarded badges
 // never dangle.
+// One row per quiz submission. Graded on the server; the pass is what unlocks
+// requesting a skill's verbal test.
+export const certQuizAttempts = pgTable("cert_quiz_attempts", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  certificationId: integer("certification_id").notNull().references(() => certifications.id, { onDelete: "cascade" }),
+  score: integer("score").notNull(),
+  total: integer("total").notNull(),
+  passed: boolean("passed").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+export type CertQuizAttempt = typeof certQuizAttempts.$inferSelect;
+
 export const badgeDefinitions = pgTable("badge_definitions", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
@@ -766,7 +798,8 @@ export const recurringTaskTemplates = pgTable("recurring_task_templates", {
   assignees: jsonb("assignees").$type<number[]>().notNull().default([]),
   deptOnly: boolean("dept_only").notNull().default(false),
   frequency: text("frequency").notNull().default("weekly"), // daily | weekly | biweekly | monthly
-  dueOffsetDays: integer("due_offset_days").notNull().default(0),
+  // null = generated tasks have no due date.
+  dueOffsetDays: integer("due_offset_days"),
   active: boolean("active").notNull().default(true),
   lastGeneratedDate: text("last_generated_date"), // YYYY-MM-DD of the most recent generation
   createdBy: integer("created_by").notNull().references(() => users.id),

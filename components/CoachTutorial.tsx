@@ -1,3 +1,4 @@
+import Modal from './ui/Modal';
 import React, { useState, useEffect } from 'react';
 import {
   X, ArrowRight, ArrowLeft, Zap, LayoutDashboard, Clock,
@@ -130,7 +131,7 @@ const CoachTutorial: React.FC<CoachTutorialProps> = ({ onNavigate }) => {
   const isLast = step === STEPS.length - 1;
 
   return (
-    <div className="fixed inset-0 z-[300] bg-black/60 backdrop-blur-sm flex items-center justify-center p-6 animate-in fade-in duration-300">
+    <Modal onClose={dismiss} z={300} label="Coach tutorial">
       <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-lg shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
 
         <div className="flex items-center justify-between px-6 pt-6 pb-4">
@@ -211,7 +212,7 @@ const CoachTutorial: React.FC<CoachTutorialProps> = ({ onNavigate }) => {
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 

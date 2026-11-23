@@ -4,6 +4,11 @@ import { getUserRoles, hasAnyRole, COACH_CAPTAIN, COACH_CAPTAIN_DEPT_HEAD } from
 
 const router = Router();
 
+/** Resource links are rendered as <a href>; only real web links are stored. */
+function isWebUrl(u: unknown): boolean {
+  try { return ["http:", "https:"].includes(new URL(String(u)).protocol); } catch { return false; }
+}
+
 router.get("/resources", async (req, res) => {
   try {
     const category = req.query.category as string | undefined;
@@ -22,7 +27,11 @@ router.post("/resources", async (req, res) => {
     if (!data.title?.trim()) return res.status(400).json({ error: "Title is required" });
     if (!data.url?.trim()) return res.status(400).json({ error: "URL is required" });
     if (!data.category?.trim()) return res.status(400).json({ error: "Category is required" });
-    const resource = await storage.createResource({ ...data, addedBy: parseInt(requesterId) });
+    if (!isWebUrl(data.url.trim())) return res.status(400).json({ error: "URL must start with http:// or https://" });
+    const resource = await storage.createResource({
+      title: data.title, url: data.url.trim(), description: data.description || "", category: data.category,
+      addedBy: parseInt(requesterId),
+    } as any);
     res.status(201).json(resource);
   } catch (error) {
     console.error("Error creating resource:", error);
@@ -47,7 +56,10 @@ router.put("/resources/:id", async (req, res) => {
     }
     const allowedFields: Record<string, any> = {};
     if (data.title !== undefined) allowedFields.title = data.title;
-    if (data.url !== undefined) allowedFields.url = data.url;
+    if (data.url !== undefined) {
+      if (!isWebUrl(String(data.url).trim())) return res.status(400).json({ error: "URL must start with http:// or https://" });
+      allowedFields.url = String(data.url).trim();
+    }
     if (data.description !== undefined) allowedFields.description = data.description;
     if (data.category !== undefined) allowedFields.category = data.category;
     if (isCoach && data.pinned !== undefined) allowedFields.pinned = data.pinned;
@@ -62,7 +74,7 @@ router.put("/resources/:id", async (req, res) => {
 router.delete("/resources/:id", async (req, res) => {
   try {
     const id = parseInt(req.params.id);
-    const requesterId = req.query.requesterId ? parseInt(req.query.requesterId as string) : undefined;
+    const requesterId = req.userId!;
     if (!requesterId) return res.status(400).json({ error: "requesterId is required" });
     const existing = await storage.getResource(id);
     if (!existing) return res.status(404).json({ error: "Resource not found" });

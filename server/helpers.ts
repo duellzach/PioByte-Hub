@@ -63,9 +63,13 @@ export async function getResolvedKeys() {
 const TBA_BASE = "https://www.thebluealliance.com/api/v3";
 export const TBA_KEY = process.env.TBA_API_KEY || "";
 
+// TBA/TOA/Nexus can hang during big events; don't let our requests pile up.
+const EXTERNAL_TIMEOUT_MS = 10_000;
+
 export async function tbaFetch(path: string) {
   const { tba } = await getApiKeys();
   const resp = await fetch(`${TBA_BASE}${path}`, {
+    signal: AbortSignal.timeout(EXTERNAL_TIMEOUT_MS),
     headers: { "X-TBA-Auth-Key": tba },
   });
   if (!resp.ok) throw new Error(`TBA API error: ${resp.status}`);
@@ -84,6 +88,7 @@ export async function toaFetch(path: string) {
   const { toa } = await getApiKeys();
   if (!toa) throw new Error("No TOA API key configured. Add one in the Control Panel.");
   const resp = await fetch(`${TOA_BASE}${path}`, {
+    signal: AbortSignal.timeout(EXTERNAL_TIMEOUT_MS),
     headers: {
       "X-TOA-Key": toa,
       "X-Application-Origin": "PioByteHub",
@@ -108,6 +113,7 @@ export async function nexusFetch(path: string) {
   const { nexus } = await getApiKeys();
   if (!nexus) throw new Error("No Nexus API key configured. Add one in the Control Panel.");
   const resp = await fetch(`${NEXUS_BASE}${path}`, {
+    signal: AbortSignal.timeout(EXTERNAL_TIMEOUT_MS),
     headers: { "Nexus-Api-Key": nexus },
   });
   if (!resp.ok) {

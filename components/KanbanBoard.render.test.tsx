@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
 import KanbanBoard from './KanbanBoard';
 import { rememberedBoardStorageKey } from '../utils/boardSelection';
 
@@ -26,7 +27,7 @@ function renderBoard(saved: string, openCreation: boolean, leader = false) {
       projects,users:[],tasks:[task('1','1','Hidden retired task'),task('2','2','Visible live task')],
       timeEntries:[],notifications:[],announcements:[],
     };
-    return renderToStaticMarkup(<KanbanBoard state={state} onUpdateTask={noop} onDeleteTask={noop} onAddTask={noop} onAddProject={noop} onUpdateProject={noop} onArchiveProject={noop} onNotify={noop}/>);
+    return renderToStaticMarkup(<MemoryRouter><KanbanBoard state={state} onUpdateTask={noop} onDeleteTask={noop} onAddTask={noop} onAddProject={noop} onUpdateProject={noop} onArchiveProject={noop} onNotify={noop}/></MemoryRouter>);
   } finally {
     if (previous) Object.defineProperty(globalThis,'localStorage',previous);
     else Reflect.deleteProperty(globalThis,'localStorage');

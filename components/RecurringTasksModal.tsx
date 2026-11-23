@@ -1,3 +1,6 @@
+import { errorMessage } from '../utils/errors';
+import Modal from './ui/Modal';
+import { useGuardedClose } from './ui/unsaved';
 import React, { useState, useEffect } from 'react';
 import { X, Repeat, Trash2, Plus, Loader2 } from 'lucide-react';
 import { api } from '../services/api';
@@ -26,8 +29,11 @@ const RecurringTasksModal: React.FC<RecurringTasksModalProps> = ({ projects, can
   const [error, setError] = useState('');
   const [form, setForm] = useState({
     title: '', description: '', projectId: projects[0]?.id || '', frequency: 'weekly', priority: 'Medium',
-    effort: 1, dueOffsetDays: 0, departments: [] as string[],
+    effort: 1, dueOffsetDays: '' as number | '', departments: [] as string[],
   });
+
+  // Only the create form can hold edits; the list saves as you go.
+  const close = useGuardedClose(!!(form.title.trim() || form.description.trim()), onClose);
 
   const load = async () => {
     setLoading(true);
@@ -49,13 +55,13 @@ const RecurringTasksModal: React.FC<RecurringTasksModalProps> = ({ projects, can
       await api.recurringTasks.create({
         title: form.title.trim(), description: form.description, projectId: parseInt(form.projectId),
         frequency: form.frequency, priority: form.priority, effort: form.effort,
-        dueOffsetDays: form.dueOffsetDays, departments: form.departments,
+        dueOffsetDays: form.dueOffsetDays === '' ? null : form.dueOffsetDays, departments: form.departments,
       });
       setForm({ ...form, title: '', description: '' });
       await load();
       onGenerated?.();
     } catch (e: any) {
-      setError(e?.message || 'Could not create the recurring task.');
+      setError(errorMessage(e, 'Could not create the recurring task.'));
     } finally {
       setSaving(false);
     }
@@ -72,7 +78,7 @@ const RecurringTasksModal: React.FC<RecurringTasksModalProps> = ({ projects, can
   };
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] p-4" onClick={onClose}>
+    <Modal onClose={close} z={60} label="Recurring tasks">
       <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl border-t-8 border-teamColor" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between p-6 border-b border-slate-100 dark:border-slate-700 sticky top-0 bg-white dark:bg-slate-800 z-10">
           <div className="flex items-center gap-3">
@@ -82,7 +88,7 @@ const RecurringTasksModal: React.FC<RecurringTasksModalProps> = ({ projects, can
               <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">Auto-created on a fixed schedule</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"><X size={22} /></button>
+          <button onClick={close} aria-label="Close" className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"><X size={22} /></button>
         </div>
 
         <div className="p-6 space-y-6">
@@ -150,7 +156,7 @@ const RecurringTasksModal: React.FC<RecurringTasksModalProps> = ({ projects, can
                 </div>
                 <div>
                   <label className="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1.5 ml-1">Due (days after)</label>
-                  <input type="number" min={0} value={form.dueOffsetDays} onChange={e => setForm({ ...form, dueOffsetDays: parseInt(e.target.value) || 0 })} className="w-full p-3 bg-slate-50 dark:bg-slate-700 border-2 border-slate-100 dark:border-slate-600 rounded-xl text-xs font-black outline-none focus:border-teamColor dark:text-white" />
+                  <input type="number" min={0} placeholder="No due date" value={form.dueOffsetDays} onChange={e => setForm({ ...form, dueOffsetDays: e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value) || 0) })} className="w-full p-3 bg-slate-50 dark:bg-slate-700 border-2 border-slate-100 dark:border-slate-600 rounded-xl text-xs font-black outline-none focus:border-teamColor dark:text-white" />
                 </div>
               </div>
               {error && <p className="text-red-500 text-xs font-bold">{error}</p>}
@@ -161,7 +167,7 @@ const RecurringTasksModal: React.FC<RecurringTasksModalProps> = ({ projects, can
           )}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 

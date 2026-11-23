@@ -1,3 +1,5 @@
+import { toast } from './ui/feedback';
+import { errorMessage } from '../utils/errors';
 import React, { useState, useEffect } from 'react';
 import { Plus, X, Edit3, Archive, ArchiveRestore, Loader2 } from 'lucide-react';
 import { api } from '../services/api';
@@ -62,7 +64,7 @@ const BadgeSettings: React.FC = () => {
       closeForm();
       await load();
     } catch (e: any) {
-      setFormError(e.message || 'Failed to save badge.');
+      setFormError(errorMessage(e, 'Failed to save badge.'));
     } finally {
       setSaving(false);
     }
@@ -72,8 +74,8 @@ const BadgeSettings: React.FC = () => {
     try {
       await api.badges.updateDefinition(def.id, { archived: !def.archived });
       await load();
-    } catch {
-      alert('Failed to update badge.');
+    } catch (e) {
+      toast.error(errorMessage(e, 'Failed to update badge.'));
     }
   };
 

@@ -1,3 +1,5 @@
+import { errorMessage } from '../utils/errors';
+import Modal from './ui/Modal';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Settings, Save, RotateCcw, Loader2, Check, X, Plus, Trash2, Image, AlertTriangle, KeyRound, Copy, RefreshCw, Upload } from 'lucide-react';
@@ -258,7 +260,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ currentUserRoles, currentUs
       setTimeout(() => { setSaveSuccess(false); setSaveSuccessDetail(null); }, 4000);
     } catch (err: any) {
       console.error('Save failed:', err);
-      setSaveError(err?.message || 'Save failed — please try again.');
+      setSaveError(errorMessage(err, 'Save failed — please try again.'));
       setTimeout(() => setSaveError(null), 5000);
     } finally {
       setSaving(false);
@@ -277,7 +279,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ currentUserRoles, currentUs
       refreshDeptUsage();
     } catch (err: any) {
       console.error(err);
-      setSaveError(err?.message || 'Reset failed — please try again.');
+      setSaveError(errorMessage(err, 'Reset failed — please try again.'));
       setTimeout(() => setSaveError(null), 5000);
     } finally {
       setSaving(false);
@@ -368,7 +370,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ currentUserRoles, currentUs
       setApiStatus(fresh);
       setTimeout(() => setApiKeySaved(s => ({ ...s, [field]: false })), 2500);
     } catch (err: any) {
-      setApiKeyError(s => ({ ...s, [field]: err?.message || 'Save failed' }));
+      setApiKeyError(s => ({ ...s, [field]: errorMessage(err, 'Save failed') }));
     } finally {
       setApiKeySaving(s => ({ ...s, [field]: false }));
     }
@@ -979,7 +981,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ currentUserRoles, currentUs
           usage.trainerScopes && `${usage.trainerScopes} training scope${usage.trainerScopes === 1 ? '' : 's'}`,
         ].filter(Boolean) : [];
         return (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[110] flex items-center justify-center p-4 animate-in fade-in duration-300">
+          <Modal onClose={() => setConfirmDialog(null)} z={110} label="Remove department">
             <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-md shadow-2xl border-t-8 border-red-500">
               <div className="p-6 space-y-3">
                 <div className="flex items-center gap-3">
@@ -1010,14 +1012,14 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ currentUserRoles, currentUs
                 </div>
               </div>
             </div>
-          </div>
+          </Modal>
         );
       })()}
 
       {confirmDialog?.kind === 'reset' && (() => {
         const totalUsage = departmentsLostOnReset.reduce((sum, d) => sum + (deptUsage?.[d.name]?.total ?? 0), 0);
         return (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[110] flex items-center justify-center p-4 animate-in fade-in duration-300">
+          <Modal onClose={() => setConfirmDialog(null)} z={110} label="Reset confirmation">
             <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-md shadow-2xl border-t-8 border-amber-500">
               <div className="p-6 space-y-3">
                 <div className="flex items-center gap-3">
@@ -1050,7 +1052,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ currentUserRoles, currentUs
                 </div>
               </div>
             </div>
-          </div>
+          </Modal>
         );
       })()}
     </div>

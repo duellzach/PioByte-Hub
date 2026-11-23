@@ -216,6 +216,7 @@ export interface AvailableTask {
   deptOnly: boolean;
   // Detail fields — the server sends the full task row; the picker shows these
   // so students can choose on more than a title.
+  projectId?: number;
   description?: string;
   dueDate?: string | null;
   assignees?: number[];
@@ -293,6 +294,8 @@ export interface GeneralTask {
   name: string;
   description?: string;
   active: boolean;
+  /** A "Managing work" default — offered to Coaches/Captains only (shared/crew.ts). */
+  forLeadership?: boolean;
   createdBy: number;
   createdAt: string;
 }

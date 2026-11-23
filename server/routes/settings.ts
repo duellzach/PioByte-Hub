@@ -279,6 +279,7 @@ router.get("/settings/tba-logo", async (req, res) => {
     for (const year of years) {
       const url = `https://www.thebluealliance.com/api/v3/team/frc${teamNum}/media/${year}`;
       const response = await fetch(url, {
+        signal: AbortSignal.timeout(10_000),
         headers: { "X-TBA-Auth-Key": apiKey },
       });
       if (!response.ok) continue;
@@ -307,6 +308,7 @@ router.get("/settings/toa-logo", async (req, res) => {
 
     const teamKey = `ftc${teamNum}`;
     const response = await fetch(`https://theorangealliance.org/api/team/${teamKey}/media`, {
+      signal: AbortSignal.timeout(10_000),
       headers: {
         "X-TOA-Key": apiKey,
         "X-Application-Origin": "PioByteHub",

@@ -1,3 +1,7 @@
+import { errorMessage } from '../utils/errors';
+import { toast, confirmDialog } from './ui/feedback';
+import Modal from './ui/Modal';
+import { useBeforeUnload } from './ui/unsaved';
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { pickableMembers, authorName } from '../shared/members';
@@ -66,7 +70,7 @@ const TaskModal: React.FC<TaskModalProps> = ({ task, users, allTasks, currentUse
     comments: [],
     history: [{ id: Date.now().toString(), userId: currentUser?.id || 'system', action: 'Task Created', timestamp: Date.now() }],
     startDate: todayLocalStr(),
-    dueDate: todayLocalStr(),
+    dueDate: '', // optional: only set when the task actually has a deadline
     dependencies: [],
     helpRequested: false,
     deptOnly: false,
@@ -106,7 +110,7 @@ const TaskModal: React.FC<TaskModalProps> = ({ task, users, allTasks, currentUse
       await onSave(taskToSave);
       setShowCloseConfirm(false);
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : 'Task could not be saved. Please try again.');
+      setSaveError(errorMessage(error, 'Task could not be saved. Please try again.'));
       setShowCloseConfirm(false);
     } finally {
       saveLockRef.current = false;
@@ -120,20 +124,9 @@ const TaskModal: React.FC<TaskModalProps> = ({ task, users, allTasks, currentUse
     else onClose();
   }, [isSaving, isDirty, onClose]);
 
-  useEffect(() => {
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (showCloseConfirm) {
-        if (!isSaving && !saveLockRef.current) setShowCloseConfirm(false);
-      } else {
-        handleCloseAttempt();
-      }
-    };
-    document.addEventListener('keydown', handleEscape);
-    return () => document.removeEventListener('keydown', handleEscape);
-  }, [handleCloseAttempt, showCloseConfirm, isSaving]);
+  // Escape / backdrop go through Modal (top-most window only), so with the
+  // unsaved-changes prompt open, Escape closes the prompt first.
+  useBeforeUnload(isDirty);
 
   useEffect(() => {
     api.certifications.getAll().then(setCertifications).catch(() => {});
@@ -214,8 +207,8 @@ const TaskModal: React.FC<TaskModalProps> = ({ task, users, allTasks, currentUse
   const isMuted = currentUser?.muted === true;
   const isCoach = currentUser?.roles.includes(Role.Coach);
 
-  const deleteComment = (commentId: string) => {
-    if (!confirm('Delete this comment?')) return;
+  const deleteComment = async (commentId: string) => {
+    if (!(await confirmDialog({ title: 'Delete this comment?', confirmLabel: 'Delete', danger: true }))) return;
     const deleteActivity: Activity = {
       id: Date.now().toString(),
       userId: currentUser?.id || 'unknown',
@@ -338,7 +331,8 @@ const TaskModal: React.FC<TaskModalProps> = ({ task, users, allTasks, currentUse
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+    <>
+    <Modal onClose={handleCloseAttempt} z={50} label={editedTask.title ? `Task: ${editedTask.title}` : 'New task'}>
       <div className="bg-white dark:bg-slate-800 rounded-[40px] w-full max-w-5xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl animate-in zoom-in duration-300">
         <header className="p-8 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between bg-slate-50 dark:bg-slate-900">
           <div className="flex-1 flex items-center gap-6">
@@ -598,7 +592,7 @@ const TaskModal: React.FC<TaskModalProps> = ({ task, users, allTasks, currentUse
                     if (newStatus === TaskStatus.InProgress) {
                       const unmetNames = getUnmetDepNames(editedTask, allTasks);
                       if (unmetNames.length > 0) {
-                        window.alert(`Cannot start — the following must be completed first:\n• ${unmetNames.join('\n• ')}`);
+                        toast.error(`Can't start yet. Finish these first:\n• ${unmetNames.join('\n• ')}`);
                         return;
                       }
                     }
@@ -665,11 +659,22 @@ const TaskModal: React.FC<TaskModalProps> = ({ task, users, allTasks, currentUse
                <div className="space-y-3">
                   <label className="block text-[10px] font-black text-teamColor uppercase tracking-widest ml-1 flex items-center gap-1.5">
                     <Calendar size={12} /> Due Date
+                    <span className="text-slate-400 dark:text-slate-500 normal-case tracking-normal font-bold">(optional)</span>
+                    {editedTask.dueDate && (
+                      <button
+                        type="button"
+                        onClick={() => setEditedTask({ ...editedTask, dueDate: '' })}
+                        className="ml-auto text-slate-400 hover:text-red-500 normal-case tracking-normal font-bold"
+                      >
+                        Clear
+                      </button>
+                    )}
                   </label>
                   <input
                     type="date"
                     value={editedTask.dueDate ?? ''}
                     onChange={(e) => setEditedTask({...editedTask, dueDate: e.target.value})}
+                    aria-label="Due date (optional)"
                     className="w-full p-4 bg-white dark:bg-slate-700 border-2 border-slate-100 dark:border-slate-600 rounded-[20px] text-xs font-black uppercase tracking-widest outline-none focus:border-teamColor transition-all dark:text-white"
                   />
                </div>
@@ -736,7 +741,7 @@ const TaskModal: React.FC<TaskModalProps> = ({ task, users, allTasks, currentUse
                         setEditedTask({...editedTask, departments: newDepts});
                     }}
                     className={`px-4 py-2 text-[9px] font-black uppercase tracking-widest rounded-xl border transition-all ${
-                        editedTask.departments.includes(dept)
+                        editedTask.departments.includes(dept as Department)
                         ? 'bg-slate-950 dark:bg-slate-700 text-white border-slate-800 dark:border-slate-600 shadow-lg scale-105'
                         : 'bg-white dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-700 hover:border-slate-400'
                     }`}
@@ -1043,14 +1048,15 @@ const TaskModal: React.FC<TaskModalProps> = ({ task, users, allTasks, currentUse
           </fieldset>
         </div>
       </div>
+    </Modal>
 
       {showCloseConfirm && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-[60] p-4" onClick={() => { if (!isSaving) setShowCloseConfirm(false); }}>
-          <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-md p-8 shadow-2xl border-t-8 border-amber-500" onClick={(e) => e.stopPropagation()}>
+        <Modal z={60} onClose={() => { if (!isSaving) setShowCloseConfirm(false); }} labelledBy="task-unsaved-title">
+          <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-md p-8 shadow-2xl border-t-8 border-amber-500">
             <div className="w-14 h-14 bg-amber-100 dark:bg-amber-900/30 text-amber-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
               <AlertTriangle size={26} />
             </div>
-            <h2 className="text-lg font-black text-slate-900 dark:text-white uppercase text-center tracking-tight">Unsaved Changes</h2>
+            <h2 id="task-unsaved-title" className="text-lg font-black text-slate-900 dark:text-white uppercase text-center tracking-tight">Unsaved Changes</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-bold text-center mt-2 mb-6">
               You've edited this task but haven't committed the mission. What would you like to do?
             </p>
@@ -1078,9 +1084,9 @@ const TaskModal: React.FC<TaskModalProps> = ({ task, users, allTasks, currentUse
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
-    </div>
+    </>
   );
 };
 

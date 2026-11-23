@@ -1,3 +1,7 @@
+import { errorMessage } from '../../utils/errors';
+import { confirmDialog } from '../ui/feedback';
+import BaseModal from '../ui/Modal';
+import { useGuardedClose } from '../ui/unsaved';
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, CornerUpLeft, Pencil, Undo2, X, Loader2, ExternalLink, RotateCcw, History, CalendarClock, AlertTriangle } from 'lucide-react';
 import { api, type SocialPostDto, type SocialPostDetailDto } from '../../services/api';
@@ -38,23 +42,19 @@ const EVENT_LABEL: Record<string, string> = {
   retry_facebook: 'Retrying Facebook',
 };
 
-export const Modal: React.FC<{ title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }> = ({ title, onClose, children, wide }) => {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+// Social pop-ups share the hub-wide window (Escape, backdrop, focus, scroll lock).
+export const Modal: React.FC<{ title: string; onClose: () => void; children: React.ReactNode; wide?: boolean; dirty?: boolean }> = ({ title, onClose, children, wide, dirty = false }) => {
+  const close = useGuardedClose(dirty, onClose);
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}
-        className={`bg-white dark:bg-slate-800 w-full ${wide ? 'sm:max-w-3xl' : 'sm:max-w-md'} max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl`}>
+    <BaseModal onClose={close} z={50} sheet label={title}>
+      <div className={`bg-white dark:bg-slate-800 w-full ${wide ? 'sm:max-w-3xl' : 'sm:max-w-md'} max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl`}>
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-sm font-black uppercase tracking-tight text-slate-900 dark:text-white">{title}</h3>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700" aria-label="Close"><X size={18} /></button>
+          <button onClick={close} className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700" aria-label="Close"><X size={18} /></button>
         </div>
         {children}
       </div>
-    </div>
+    </BaseModal>
   );
 };
 
@@ -77,7 +77,7 @@ const PostCard: React.FC<Props> = ({ post, context, isCoach, currentUserId, onCh
       setDialog(null);
       onChanged(message);
     } catch (e: any) {
-      setError(e?.message || 'Something went wrong.');
+      setError(errorMessage(e, 'Something went wrong.'));
     } finally {
       setBusy(null);
     }
@@ -150,7 +150,7 @@ const PostCard: React.FC<Props> = ({ post, context, isCoach, currentUserId, onCh
           </button>
         )}
         {(mine || isCoach) && ['draft', 'changes_requested', 'submitted', 'approved'].includes(post.status) && context !== 'calendar' && (
-          <button onClick={() => { if (confirm('Cancel this post? It won’t be published.')) run('cancel', () => api.social.cancel(post.id), 'Post canceled.'); }} disabled={!!busy} className={btnDanger}>
+          <button onClick={async () => { if (await confirmDialog({ title: 'Cancel this post?', message: 'It won’t be published.', confirmLabel: 'Cancel post', cancelLabel: 'Keep it', danger: true })) run('cancel', () => api.social.cancel(post.id), 'Post canceled.'); }} disabled={!!busy} className={btnDanger}>
             {busy === 'cancel' ? <Loader2 size={13} className="animate-spin" /> : <X size={13} />} Cancel post
           </button>
         )}
@@ -226,7 +226,7 @@ const ApproveDialog: React.FC<{
 const SendBackDialog: React.FC<{ busy: boolean; error: string; onClose: () => void; onSend: (comment: string) => void }> = ({ busy, error, onClose, onSend }) => {
   const [comment, setComment] = useState('');
   return (
-    <Modal title="Send back for changes" onClose={onClose}>
+    <Modal title="Send back for changes" onClose={onClose} dirty={!!comment.trim() && !busy}>
       <label htmlFor="sendback-comment" className="text-xs text-slate-600 dark:text-slate-300 font-bold">What should the student change? They’ll see this on the post.</label>
       <textarea id="sendback-comment" value={comment} onChange={(e) => setComment(e.target.value)} rows={4} className={`${input} mt-2 font-medium`} autoFocus />
       {error && <p className="text-red-500 text-xs font-bold mt-2">{error}</p>}
@@ -241,7 +241,7 @@ export const DetailsDialog: React.FC<{ postId: number; onClose: () => void }> = 
   const { fmtDateTime } = useTeamTime();
   const [detail, setDetail] = useState<SocialPostDetailDto | null>(null);
   const [error, setError] = useState('');
-  useEffect(() => { api.social.get(postId).then(setDetail).catch((e) => setError(e?.message || 'Could not load')); }, [postId]);
+  useEffect(() => { api.social.get(postId).then(setDetail).catch((e) => setError(errorMessage(e, 'Could not load'))); }, [postId]);
   return (
     <Modal title="Post details" onClose={onClose} wide>
       {error && <p className="text-red-500 text-xs font-bold">{error}</p>}

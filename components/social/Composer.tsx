@@ -1,3 +1,4 @@
+import { errorMessage } from '../../utils/errors';
 import React, { useMemo, useRef, useState } from 'react';
 import { ImagePlus, Loader2, X, ChevronLeft, ChevronRight, Send, Save, Clock, AlertTriangle, Film, Crop } from 'lucide-react';
 import { api, type SocialAccountDto, type SocialMediaDto, type SocialPostDto } from '../../services/api';
@@ -81,7 +82,7 @@ const Composer: React.FC<Props> = ({ accounts, post, onDone, onCancel }) => {
         setMedia((m) => [...m, uploaded]);
         setUploading((u) => u.filter((x) => x.key !== key));
       } catch (e: any) {
-        setUploading((u) => u.map((x) => (x.key === key ? { ...x, error: e?.message || 'Upload failed' } : x)));
+        setUploading((u) => u.map((x) => (x.key === key ? { ...x, error: errorMessage(e, 'Upload failed') } : x)));
       }
     }
     if (fileRef.current) fileRef.current.value = '';
@@ -106,7 +107,7 @@ const Composer: React.FC<Props> = ({ accounts, post, onDone, onCancel }) => {
       else await api.social.create(body);
       onDone(submit ? 'Submitted for a coach to review.' : 'Draft saved.');
     } catch (e: any) {
-      setError(e?.message || 'Could not save.');
+      setError(errorMessage(e, 'Could not save.'));
     } finally {
       setSaving(null);
     }

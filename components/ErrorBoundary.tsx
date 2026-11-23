@@ -33,7 +33,7 @@ function clearCachesAndReload(): void {
       .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
       .finally(() => window.location.reload());
   } else {
-    window.location.reload();
+    (window as Window).location.reload();
   }
 }
 

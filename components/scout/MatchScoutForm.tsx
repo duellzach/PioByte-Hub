@@ -1,3 +1,5 @@
+import Modal from '../ui/Modal';
+import { useDirty, useGuardedClose } from '../ui/unsaved';
 import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { Counter, StarRating } from './shared';
@@ -53,17 +55,17 @@ const MatchScoutForm: React.FC<MatchScoutFormProps> = ({
     setMatchForm({ ...matchForm, autoUsed: val });
   };
 
-  if (!show) return null;
-
-  const handleClose = () => {
+  const handleClose = useGuardedClose(useDirty(matchForm, show), () => {
     if (activeTeamClaimRef.current) {
       onUnclaim(activeTeamClaimRef.current.matchKey, activeTeamClaimRef.current.teamNumber);
     }
     onClose();
-  };
+  }, 'This match report hasn\'t been saved.');
+
+  if (!show) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[110] flex items-center justify-center p-4 animate-in fade-in duration-300">
+    <Modal onClose={handleClose} z={110} label="Match scouting">
       <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[40px] w-full max-w-2xl max-h-[90vh] overflow-auto p-6 md:p-10 shadow-2xl border-t-8 border-teamColor">
         <div className="flex justify-between items-start mb-6 md:mb-8">
           <div>
@@ -72,7 +74,7 @@ const MatchScoutForm: React.FC<MatchScoutFormProps> = ({
             </h2>
             <p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest mt-1">Match scouting form</p>
           </div>
-          <button onClick={handleClose} className="p-2 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 rounded-xl transition-all">
+          <button onClick={handleClose} aria-label="Close" className="p-2 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 rounded-xl transition-all">
             <X size={20} />
           </button>
         </div>
@@ -214,7 +216,7 @@ const MatchScoutForm: React.FC<MatchScoutFormProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 

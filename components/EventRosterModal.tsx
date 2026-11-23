@@ -1,4 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import { SkeletonList } from './ui/Skeleton';
+import { promptDialog } from './ui/feedback';
+import { errorMessage } from '../utils/errors';
+import Modal from './ui/Modal';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Check, Ban, Loader2, Users, Clock, LogIn, LogOut, Pencil, UserPlus, Search } from 'lucide-react';
 import { api } from '../services/api';
 
@@ -113,7 +117,7 @@ const EventRosterModal: React.FC<Props> = ({ eventId, eventTitle, eventStartDate
       setAddMemberSearch('');
       await load();
     } catch (error: any) {
-      setAttendanceError(error.message || 'Could not add member to the roster');
+      setAttendanceError(errorMessage(error, 'Could not add member to the roster'));
     } finally {
       setAddMemberBusy(null);
     }
@@ -123,7 +127,7 @@ const EventRosterModal: React.FC<Props> = ({ eventId, eventTitle, eventStartDate
     setActionBusy(userId);
     setAttendanceError('');
     try { await api.events.checkin(eventId, userId); await load(); }
-    catch (error: any) { setAttendanceError(error.message || 'Could not check in'); }
+    catch (error: any) { setAttendanceError(errorMessage(error, 'Could not check in')); }
     finally { setActionBusy(null); }
   };
 
@@ -131,7 +135,7 @@ const EventRosterModal: React.FC<Props> = ({ eventId, eventTitle, eventStartDate
     setActionBusy(userId);
     setAttendanceError('');
     try { await api.events.checkout(eventId, signupId); await load(); }
-    catch (error: any) { setAttendanceError(error.message || 'Could not check out'); }
+    catch (error: any) { setAttendanceError(errorMessage(error, 'Could not check out')); }
     finally { setActionBusy(null); }
   };
 
@@ -139,7 +143,7 @@ const EventRosterModal: React.FC<Props> = ({ eventId, eventTitle, eventStartDate
     setWalkinBusy(userId);
     setAttendanceError('');
     try { await api.events.checkin(eventId, userId); setWalkinSearch(''); await load(); }
-    catch (error: any) { setAttendanceError(error.message || 'Could not check in'); }
+    catch (error: any) { setAttendanceError(errorMessage(error, 'Could not check in')); }
     finally { setWalkinBusy(null); }
   };
 
@@ -148,23 +152,37 @@ const EventRosterModal: React.FC<Props> = ({ eventId, eventTitle, eventStartDate
     setEditTarget({ signupId: signup.id, field, value: iso ? toTimeInput(iso) : toTimeInput(new Date().toISOString()) });
   };
 
+  // Enter saves, and so does blurring the field; the reason dialog takes focus
+  // (a blur), so a lock keeps one edit from asking twice.
+  const saveEditLock = useRef(false);
   const saveEdit = async () => {
-    if (!editTarget || editSaving) return;
+    if (!editTarget || editSaving || saveEditLock.current) return;
     const signup = roster.find((s) => s.id === editTarget.signupId);
     if (!signup) { setEditTarget(null); return; }
-    const baseIso = editTarget.field === 'in'
-      ? (signup.checkedInAt || new Date().toISOString())
-      : (signup.checkedOutAt || new Date().toISOString());
-    const newIso = mergeTime(baseIso, editTarget.value);
-    const reason = signup.attendanceKind === 'competition' && signup.attendanceStatus === 'completed'
-      ? window.prompt('Explain why this approved competition attendance needs a time adjustment (at least 8 characters).') : undefined;
-    if (reason === null) { setEditTarget(null); return; }
-    const patch = { ...(editTarget.field === 'in' ? { checkedInAt: newIso } : { checkedOutAt: newIso }), ...(reason !== undefined ? {reason} : {}) };
-    setEditSaving(true);
-    setAttendanceError('');
-    try { await api.events.editAttendance(editTarget.signupId, patch); await load(); }
-    catch (error: any) { setAttendanceError(error.message || 'Attendance edit failed'); }
-    finally { setEditSaving(false); setEditTarget(null); }
+    saveEditLock.current = true;
+    try {
+      const baseIso = editTarget.field === 'in'
+        ? (signup.checkedInAt || new Date().toISOString())
+        : (signup.checkedOutAt || new Date().toISOString());
+      const newIso = mergeTime(baseIso, editTarget.value);
+      const reason = signup.attendanceKind === 'competition' && signup.attendanceStatus === 'completed'
+        ? await promptDialog({
+            title: 'Reason for the time change',
+            message: 'This competition attendance was already approved. Explain why it needs a time adjustment.',
+            minLength: 8,
+            confirmLabel: 'Save change',
+          })
+        : undefined;
+      if (reason === null) { setEditTarget(null); return; }
+      const patch = { ...(editTarget.field === 'in' ? { checkedInAt: newIso } : { checkedOutAt: newIso }), ...(reason !== undefined ? {reason} : {}) };
+      setEditSaving(true);
+      setAttendanceError('');
+      try { await api.events.editAttendance(editTarget.signupId, patch); await load(); }
+      catch (error: any) { setAttendanceError(errorMessage(error, 'Attendance edit failed')); }
+      finally { setEditSaving(false); setEditTarget(null); }
+    } finally {
+      saveEditLock.current = false;
+    }
   };
 
   const rosterUserIds = new Set(roster.map((s) => s.userId));
@@ -196,7 +214,7 @@ const EventRosterModal: React.FC<Props> = ({ eventId, eventTitle, eventStartDate
           autoFocus
           onChange={(e) => setEditTarget({ ...editTarget!, value: e.target.value })}
           onBlur={saveEdit}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveEdit(); } if (e.key === 'Escape') setEditTarget(null); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveEdit(); } if (e.key === 'Escape') { e.preventDefault(); setEditTarget(null); } }}
         />
       );
     }
@@ -212,7 +230,7 @@ const EventRosterModal: React.FC<Props> = ({ eventId, eventTitle, eventStartDate
   };
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[500] p-4" onClick={onClose}>
+    <Modal onClose={onClose} z={500} label={`Roster: ${eventTitle}`}>
       <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-xl max-h-[88vh] flex flex-col shadow-2xl" onClick={(e) => e.stopPropagation()}>
         {attendanceError && <p role="alert" className="m-4 rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">{attendanceError}</p>}
 
@@ -303,7 +321,7 @@ const EventRosterModal: React.FC<Props> = ({ eventId, eventTitle, eventStartDate
             </div>
           )}
           {loading ? (
-            <div className="flex justify-center py-8 text-slate-400"><Loader2 className="animate-spin" size={22} /></div>
+            <SkeletonList rows={4} label="Loading roster" />
           ) : tab === 'roster' ? (
 
             /* ── ROSTER TAB ── */
@@ -586,7 +604,7 @@ const EventRosterModal: React.FC<Props> = ({ eventId, eventTitle, eventStartDate
           )}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 

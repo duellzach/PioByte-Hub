@@ -1,3 +1,7 @@
+import { useLocation, useNavigate } from 'react-router-dom';
+import { toast } from './ui/feedback';
+import Modal from './ui/Modal';
+import { useDirty, useGuardedClose } from './ui/unsaved';
 import React, { useState, useMemo, useEffect } from 'react';
 import { AppState, Task, TaskStatus, Department, Project, Priority, Role } from '../types';
 import { STATUSES, STATUS_COLORS, PRIORITY_COLORS, DEPT_BORDER_COLORS } from '../constants';
@@ -44,6 +48,10 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ state, onUpdateTask, onDelete
   
   const [blockingTask, setBlockingTask] = useState<{id: string, newStatus: TaskStatus} | null>(null);
   const [blockReasonInput, setBlockReasonInput] = useState('');
+  const newProjectDirty = useDirty({ newProjectName, newProjectDesc }, showNewProjectModal);
+  const closeNewProject = useGuardedClose(newProjectDirty, () => setShowNewProjectModal(false));
+  const blockDirty = useDirty(blockReasonInput, !!blockingTask);
+  const closeBlocking = useGuardedClose(blockDirty, () => setBlockingTask(null));
 
   const [mobileStatus, setMobileStatus] = useState<TaskStatus>(TaskStatus.Backlog);
   const [certifications, setCertifications] = useState<any[]>([]);
@@ -101,6 +109,18 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ state, onUpdateTask, onDelete
     setBoardChoice({ accountId, key, explicitlyBrowsingArchive });
     try { localStorage.setItem(storageKey, key); } catch {}
   };
+
+  // Deep link from search: `#/boards?board=ID` opens that board, then the
+  // param is dropped so the normal board picker takes over again.
+  const location = useLocation();
+  const navigateTo = useNavigate();
+  useEffect(() => {
+    const key = new URLSearchParams(location.search).get('board');
+    if (!key) return;
+    if (accessibleProjects.some(project => project.id === key)) selectBoard(key);
+    navigateTo('/boards', { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.search, accessibleProjects.length]);
 
   const canCreateTask = canCreateTaskOnBoard(boardSelection, !!hasLeaderRole, accessibleProjects);
 
@@ -160,7 +180,7 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ state, onUpdateTask, onDelete
       comments: [],
       history: [{ id: now.toString(), userId: state.currentUser?.id || 'system', action: 'Task Created', timestamp: now }],
       startDate: todayLocalStr(),
-      dueDate: todayLocalStr(),
+      dueDate: '', // optional: only set when the task actually has a deadline
       dependencies: [],
       deptOnly: newTaskDefaults.deptOnly,
       contributors: [],
@@ -215,7 +235,7 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ state, onUpdateTask, onDelete
       if (newStatus === TaskStatus.InProgress) {
         const unmetNames = getUnmetDepNames(task, state.tasks);
         if (unmetNames.length > 0) {
-          window.alert(`Cannot start — the following must be completed first:\n• ${unmetNames.join('\n• ')}`);
+          toast.error(`Can't start yet. Finish these first:\n• ${unmetNames.join('\n• ')}`);
           return;
         }
       }
@@ -590,14 +610,14 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ state, onUpdateTask, onDelete
       )}
 
       {showNewProjectModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[110] flex items-center justify-center p-4 md:p-6 animate-in fade-in duration-300">
+        <Modal onClose={closeNewProject} z={110} label="New project">
           <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[40px] w-full max-w-xl p-6 md:p-12 shadow-2xl border-t-8 border-teamColor">
             <div className="flex justify-between items-start mb-6 md:mb-10">
               <div>
                 <h2 className="text-xl md:text-3xl font-black text-slate-900 dark:text-white tracking-tighter uppercase">New Project</h2>
                 <p className="text-[10px] md:text-xs text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest mt-1">Create a new Kanban board</p>
               </div>
-              <button onClick={() => setShowNewProjectModal(false)} className="p-2 md:p-3 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 rounded-xl transition-all">
+              <button onClick={closeNewProject} aria-label="Close" className="p-2 md:p-3 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 rounded-xl transition-all">
                 <X size={20} />
               </button>
             </div>
@@ -634,11 +654,11 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ state, onUpdateTask, onDelete
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {blockingTask && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-[100] p-4 md:p-6 animate-in fade-in duration-300">
+        <Modal onClose={closeBlocking} z={100} label="Block report">
           <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[40px] w-full max-w-xl p-6 md:p-12 shadow-2xl border-t-8 border-black dark:border-slate-600">
             <div className="flex flex-col items-center text-center mb-6 md:mb-10">
               <div className="w-14 h-14 md:w-20 md:h-20 bg-slate-100 dark:bg-slate-700 text-slate-900 dark:text-white rounded-2xl md:rounded-[28px] flex items-center justify-center mb-4 md:mb-6">
@@ -656,7 +676,7 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ state, onUpdateTask, onDelete
                 className="w-full h-24 md:h-32 p-4 md:p-6 bg-slate-50 dark:bg-slate-700 border-2 border-slate-100 dark:border-slate-600 rounded-xl md:rounded-[32px] outline-none focus:border-black dark:focus:border-white transition-all font-medium text-slate-700 dark:text-slate-300 resize-none"
               />
               <div className="flex gap-3 md:gap-4">
-                <button onClick={() => setBlockingTask(null)} className="flex-1 py-3 md:py-5 text-slate-400 dark:text-slate-500 font-black hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl md:rounded-[24px] uppercase tracking-widest text-[9px] md:text-[10px]">Cancel</button>
+                <button onClick={closeBlocking} className="flex-1 py-3 md:py-5 text-slate-400 dark:text-slate-500 font-black hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl md:rounded-[24px] uppercase tracking-widest text-[9px] md:text-[10px]">Cancel</button>
                 <button 
                   disabled={!blockReasonInput.trim()}
                   onClick={submitBlockReason} 
@@ -667,7 +687,7 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ state, onUpdateTask, onDelete
               </div>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {(selectedTask || showAddModal) && (

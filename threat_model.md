@@ -1,5 +1,27 @@
 # Threat Model
 
+## Remediation Status (2026-11-19)
+
+The 2026-11-18 audit (`docs/AUDIT-2026-11-18.md`) found that the July status below was **not** fully true: the actor-field overwrite never worked for query strings under Express 5, and several routes had been missed. Fixed:
+
+| Threat | Fix | Location |
+|---|---|---|
+| `?requesterId=` / `?actorId=` forgeable (Express 5 `req.query` is a re-parsing getter, so the overwrite was lost) | Query materialized and pinned on the request before overwrite; routes now read `req.userId` directly; regression test | `server/middleware/actorFields.ts`, `server/authHardening.test.ts` |
+| Roles/archived status trusted from 30-day JWT | `authenticate` reads roles, `archived`, `token_version` from the DB (15 s cache, invalidated on write) | `server/middleware/auth.ts`, `server/services/authCache.ts` |
+| Password change didn't end other sessions | `users.token_version` bumped on self/admin password change | `server/routes/users.ts` |
+| Guest sessions outlived PIN revocation | Guest JWT carries the guest-token id, checked on each request; 3-day TTL | `server/middleware/auth.ts`, `server/security.ts` |
+| Notifications readable/editable by anyone; sender forgeable | Scoped to recipient; sender = session | `server/routes/notifications.ts` |
+| Announcements editable/deletable by anyone | Author or Coach/Captain; comments merged with authorship | `server/routes/notifications.ts` |
+| Captain could grant themselves Coach / archive the Coach | Role ceiling | `server/services/roleCeiling.ts` |
+| Mass assignment on user/task/scouting writes | Allowlists; leader-only task fields; match-scout ownership; claim-for-self | `server/routes/users.ts`, `tasks.ts`, `scout.ts` |
+| Username enumeration by login timing | Dummy bcrypt compare | `server/security.ts` |
+| Login limiter locked out shared-IP classrooms | Failures only, per account + loose per-IP ceiling | `server/services/loginLimiter.ts` |
+| Clickjacking, MIME sniffing | `frame-ancestors`, `X-Frame-Options`, `nosniff`, HSTS (prod) | `server/index.ts` |
+| Non-http resource URLs | Server-side `http(s)` validation | `server/routes/resources.ts` |
+| External API hangs | 10–30 s fetch timeouts (TBA/TOA/Nexus/Meta) | `server/helpers.ts`, `server/social/graph.ts` |
+
+Deployment note: the app runs on a single Reserved VM (`.replit` → `deploymentTarget = "gce"`), not Autoscale, so the in-memory caches and limiters are authoritative.
+
 ## Remediation Status (2026-07-27)
 
 **All access-control / auth findings in this document are remediated in the current codebase** (commit `Security Update`, verified live against a running server + Postgres). The categories below map each threat to its fix; the original analysis is retained after this section as the record of what was found.

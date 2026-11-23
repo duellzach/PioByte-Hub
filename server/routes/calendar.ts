@@ -223,7 +223,7 @@ router.put("/calendar/:id", async (req, res) => {
 router.delete("/calendar/:id", async (req, res) => {
   try {
     const id = parseInt(req.params.id);
-    const requesterId = req.query.requesterId ? parseInt(req.query.requesterId as string) : undefined;
+    const requesterId = req.userId!;
     if (!requesterId) return res.status(400).json({ error: "requesterId is required" });
     const actorRoles = await getUserRoles(requesterId);
     if (!hasAnyRole(actorRoles, COACH_CAPTAIN_DEPT_HEAD)) {
@@ -338,7 +338,7 @@ router.patch("/calendar/:id/deleted-dates", async (req, res) => {
 router.get("/calendar/tba-preview", async (req, res) => {
   try {
     if (!TBA_KEY) return res.status(503).json({ error: "TBA_API_KEY is not configured on this server" });
-    const requesterId = req.query.requesterId ? parseInt(req.query.requesterId as string) : undefined;
+    const requesterId = req.userId!;
     if (!requesterId) return res.status(400).json({ error: "requesterId is required" });
     const actorRoles = await getUserRoles(requesterId);
     if (!hasAnyRole(actorRoles, COACH_CAPTAIN_DEPT_HEAD)) {
@@ -403,7 +403,7 @@ router.post("/calendar/tba-import", async (req, res) => {
 router.get("/calendar/toa-preview", async (req, res) => {
   try {
     if (!TOA_KEY) return res.status(503).json({ error: "TOA_API_KEY is not configured on this server" });
-    const requesterId = req.query.requesterId ? parseInt(req.query.requesterId as string) : undefined;
+    const requesterId = req.userId!;
     if (!requesterId) return res.status(400).json({ error: "requesterId is required" });
     const actorRoles = await getUserRoles(requesterId);
     if (!hasAnyRole(actorRoles, COACH_CAPTAIN_DEPT_HEAD)) {

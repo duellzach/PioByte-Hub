@@ -1,3 +1,7 @@
+import { SkeletonCards } from './ui/Skeleton';
+import { toast } from './ui/feedback';
+import { errorMessage } from '../utils/errors';
+import Modal from './ui/Modal';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Search, BookOpen, Zap, Code2, Trophy, Cpu, Globe, ChevronRight, Plus, Edit2, Trash2, X, Loader2, ShieldCheck, Check, Tag } from 'lucide-react';
 import { api } from '../services/api';
@@ -138,7 +142,7 @@ const Resources: React.FC<ResourcesProps> = ({ currentUser, users }) => {
       closeForm();
       await load();
     } catch (e: any) {
-      setFormError(e.message || 'Failed to save resource.');
+      setFormError(errorMessage(e, 'Failed to save resource.'));
     } finally {
       setSaving(false);
     }
@@ -150,7 +154,7 @@ const Resources: React.FC<ResourcesProps> = ({ currentUser, users }) => {
       setDeleteConfirm(null);
       await load();
     } catch (e: any) {
-      alert(e.message || 'Failed to delete resource.');
+      toast.error(errorMessage(e, 'Failed to delete resource.'));
     }
   };
 
@@ -159,7 +163,9 @@ const Resources: React.FC<ResourcesProps> = ({ currentUser, users }) => {
     try {
       await api.resources.update(r.id, parseInt(currentUser.id), { pinned: !r.pinned });
       await load();
-    } catch {}
+    } catch (e) {
+      toast.error(errorMessage(e, r.pinned ? 'Could not unpin this resource.' : 'Could not pin this resource.'));
+    }
   };
 
   return (
@@ -336,9 +342,7 @@ const Resources: React.FC<ResourcesProps> = ({ currentUser, users }) => {
       )}
 
       {loading ? (
-        <div className="flex-1 flex items-center justify-center py-16">
-          <Loader2 size={32} className="text-slate-300 dark:text-slate-600 animate-spin" />
-        </div>
+        <SkeletonCards label="Loading resources" />
       ) : (
         <>
           {pinned.length > 0 && (
@@ -422,7 +426,7 @@ const Resources: React.FC<ResourcesProps> = ({ currentUser, users }) => {
       )}
 
       {deleteConfirm && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[300] p-4 animate-in fade-in duration-200">
+        <Modal onClose={() => setDeleteConfirm(null)} z={300} label="Delete resource">
           <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-sm shadow-2xl border-t-4 border-red-600 p-6">
             <h2 className="text-base font-black text-slate-900 dark:text-white uppercase tracking-tight mb-2">Delete Resource?</h2>
             <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
@@ -443,7 +447,7 @@ const Resources: React.FC<ResourcesProps> = ({ currentUser, users }) => {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

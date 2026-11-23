@@ -1,5 +1,6 @@
+import Modal from './ui/Modal';
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Search, Briefcase, Users, ListChecks, CheckSquare, Square, Loader2, Check, Ban, CalendarClock, HelpCircle, CircleCheck, Circle, MoreHorizontal, ArrowLeft, Link2, MessageSquare, ExternalLink, History, HandHelping, ChevronRight } from 'lucide-react';
+import { X, Search, Briefcase, Users, ListChecks, CheckSquare, Square, Loader2, Check, Ban, CalendarClock, HelpCircle, CircleCheck, Circle, MoreHorizontal, ArrowLeft, Link2, MessageSquare, ExternalLink, History, HandHelping, ChevronRight, Compass } from 'lucide-react';
 import type { AvailableTask, GeneralTask } from '../types';
 import { PRIORITY_COLORS } from '../constants';
 import type { TaskSuggestions, HandoffNote } from '../utils/taskSuggestions';
@@ -52,6 +53,14 @@ interface Props {
   skip?: { label: string; onClick: () => void };
   /** Disable the buttons while the caller is working (e.g. creating the session). */
   busy?: boolean;
+  /**
+   * General tasks pinned above everything else — the "Managing work" defaults a
+   * Coach/Captain sees at their own check-in (shared/crew.ts). Kept out of the
+   * normal General Tasks list by the caller.
+   */
+  pinnedGeneralTasks?: GeneralTask[];
+  /** Heading for the pinned group. */
+  pinnedLabel?: string;
 }
 
 /**
@@ -70,6 +79,7 @@ const TaskPickerModal: React.FC<Props> = ({
   allowClear = false, onDismiss, onConfirm,
   suggestions, teammatesLabel, shortNameFor, preselectResume = false, header, hideTasksNote,
   confirmLabelFor, allowEmptyConfirm = false, skip, busy = false,
+  pinnedGeneralTasks = [], pinnedLabel = 'Managing work',
 }) => {
   const [taskId, setTaskId] = useState<number | null>(selectedTaskId);
   const [generalTaskId, setGeneralTaskId] = useState<number | null>(selectedGeneralTaskId);
@@ -130,10 +140,11 @@ const TaskPickerModal: React.FC<Props> = ({
     assigned: assignedTasks.filter(t => matches([t.title, boardLabelsFor(t), t.description || ''])),
     open: openTasks.filter(t => (!board || boardKeysFor(t).includes(board)) && matches([t.title, boardLabelsFor(t), t.description || ''])),
     general: generalTasks.filter(g => !board && matches([g.name, g.description || ''])),
-  }), [assignedTasks, openTasks, generalTasks, q, board]);
+    pinned: pinnedGeneralTasks.filter(g => !board && matches([g.name, g.description || ''])),
+  }), [assignedTasks, openTasks, generalTasks, pinnedGeneralTasks, q, board]);
 
-  const empty = filtered.assigned.length === 0 && filtered.open.length === 0 && filtered.general.length === 0;
-  const hasAnything = assignedTasks.length > 0 || openTasks.length > 0 || generalTasks.length > 0;
+  const empty = filtered.assigned.length === 0 && filtered.open.length === 0 && filtered.general.length === 0 && filtered.pinned.length === 0;
+  const hasAnything = assignedTasks.length > 0 || openTasks.length > 0 || generalTasks.length > 0 || pinnedGeneralTasks.length > 0;
   const hasSuggestions = !!suggestions && (
     !!suggestions.resume || suggestions.mine.length > 0 || suggestions.teammates.length > 0 || suggestions.needsHands.length > 0
   );
@@ -142,7 +153,7 @@ const TaskPickerModal: React.FC<Props> = ({
   const allTasks = [...assignedTasks, ...openTasks];
   const selectedTitle = taskId !== null
     ? allTasks.find(t => t.id === taskId)?.title ?? null
-    : generalTaskId !== null ? generalTasks.find(g => g.id === generalTaskId)?.name ?? null : null;
+    : generalTaskId !== null ? [...pinnedGeneralTasks, ...generalTasks].find(g => g.id === generalTaskId)?.name ?? null : null;
 
   const pickTask = (id: number) => {
     setTaskId(taskId === id ? null : id);
@@ -166,6 +177,34 @@ const TaskPickerModal: React.FC<Props> = ({
       tone: days < 0 ? 'text-red-600 dark:text-red-400' : days <= 2 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400',
     };
   };
+
+  const GeneralRow = ({ gt, tone = 'violet' }: { gt: GeneralTask; tone?: 'violet' | 'teal' }) => {
+    const on = generalTaskId === gt.id;
+    const ring = tone === 'teal'
+      ? (on ? 'border-teal-500 bg-teal-50 dark:bg-teal-900/30' : 'border-slate-100 dark:border-slate-700 hover:border-teal-300 dark:hover:border-teal-700')
+      : (on ? 'border-violet-500 bg-violet-50 dark:bg-violet-900/30' : 'border-slate-100 dark:border-slate-700 hover:border-violet-300 dark:hover:border-violet-700');
+    return (
+      <button
+        onClick={() => pickGeneral(gt.id)}
+        aria-pressed={on}
+        className={`w-full text-left p-3 rounded-xl border-2 transition-all flex items-start gap-3 ${ring}`}
+      >
+        {on
+          ? <CheckSquare size={16} className={`${tone === 'teal' ? 'text-teal-600' : 'text-violet-600'} shrink-0 mt-0.5`} />
+          : <Square size={16} className="text-slate-400 shrink-0 mt-0.5" />}
+        <div className="min-w-0">
+          <p className="text-xs font-black text-slate-900 dark:text-white">{gt.name}</p>
+          {gt.description && <p className="text-[9px] font-bold text-slate-500 dark:text-slate-400 mt-0.5">{gt.description}</p>}
+        </div>
+      </button>
+    );
+  };
+
+  const pinnedGroup = filtered.pinned.length > 0 && (
+    <SuggestionGroup icon={<Compass size={10} />} label={pinnedLabel}>
+      {filtered.pinned.map(gt => <GeneralRow key={gt.id} gt={gt} tone="teal" />)}
+    </SuggestionGroup>
+  );
 
   const TaskRow = ({ task, tone, workers, note }: { task: AvailableTask; tone: 'blue' | 'orange'; workers?: string[]; note?: HandoffNote }) => {
     const selected = taskId === task.id;
@@ -354,7 +393,7 @@ const TaskPickerModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center z-[100] p-0 sm:p-4 animate-in fade-in duration-200">
+    <Modal onClose={() => { if (!busy) onDismiss(); }} z={100} sheet label={title}>
       <div className="bg-white dark:bg-slate-800 rounded-t-3xl sm:rounded-2xl w-full sm:max-w-lg shadow-2xl max-h-[88vh] flex flex-col">
         <div className="flex justify-between items-start gap-3 p-5 pb-3">
           <div className="min-w-0">
@@ -417,6 +456,7 @@ const TaskPickerModal: React.FC<Props> = ({
           </div>
         ) : showGroups && suggestions ? (
           <div className="flex-1 overflow-auto px-5 space-y-4">
+            {pinnedGroup}
             {suggestions.resume && (
               <SuggestionGroup icon={<History size={10} />} label="Pick up where you left off">
                 <TaskRow task={suggestions.resume} tone="blue" workers={suggestions.workersByTask.get(suggestions.resume.id)} note={suggestions.latestNote.get(suggestions.resume.id)} />
@@ -455,6 +495,7 @@ const TaskPickerModal: React.FC<Props> = ({
                 <ArrowLeft size={12} /> Suggestions
               </button>
             )}
+            {pinnedGroup}
             {filtered.assigned.length > 0 && (
               <div>
                 <p className="text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-2 flex items-center gap-1.5">
@@ -483,26 +524,7 @@ const TaskPickerModal: React.FC<Props> = ({
                   <ListChecks size={10} /> General Tasks ({filtered.general.length})
                 </p>
                 <div className="space-y-2">
-                  {filtered.general.map(gt => (
-                    <button
-                      key={gt.id}
-                      onClick={() => pickGeneral(gt.id)}
-                      aria-pressed={generalTaskId === gt.id}
-                      className={`w-full text-left p-3 rounded-xl border-2 transition-all flex items-start gap-3 ${
-                        generalTaskId === gt.id
-                          ? 'border-violet-500 bg-violet-50 dark:bg-violet-900/30'
-                          : 'border-slate-100 dark:border-slate-700 hover:border-violet-300 dark:hover:border-violet-700'
-                      }`}
-                    >
-                      {generalTaskId === gt.id
-                        ? <CheckSquare size={16} className="text-violet-600 shrink-0 mt-0.5" />
-                        : <Square size={16} className="text-slate-400 shrink-0 mt-0.5" />}
-                      <div className="min-w-0">
-                        <p className="text-xs font-black text-slate-900 dark:text-white">{gt.name}</p>
-                        {gt.description && <p className="text-[9px] font-bold text-slate-500 dark:text-slate-400 mt-0.5">{gt.description}</p>}
-                      </div>
-                    </button>
-                  ))}
+                  {filtered.general.map(gt => <GeneralRow key={gt.id} gt={gt} />)}
                 </div>
               </div>
             )}
@@ -576,7 +598,7 @@ const TaskPickerModal: React.FC<Props> = ({
         </div>
         ))}
       </div>
-    </div>
+    </Modal>
   );
 };
 

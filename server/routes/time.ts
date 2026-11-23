@@ -2,10 +2,11 @@ import { Router } from "express";
 import { storage } from "../storage";
 import { roundToQuarterHour, getUserRoles, hasAnyRole, COACH_CAPTAIN, LEADERSHIP_ALL } from "../helpers";
 import { requireRoles } from "../middleware/auth";
-import { isHourCategory } from "../../shared/hourCategories";
+import { isHourCategory, TASK_LINKED_CATEGORIES } from "../../shared/hourCategories";
 import { localDatePT, pacificDateTime, isClassCheckInWindowOpen } from "../../utils/dates";
 import { getTeamTimezone } from "../services/teamTime";
 import { CLASS_MEMBER_ROLE } from "../../shared/roles";
+import { oversees, CREW_LEADER_ROLES, LEADERSHIP_DEFAULT_ROLES, MAX_CREW_SIZE, type CrewOutcome } from "../../shared/crew";
 import { AttendanceError, startCompetitionSession, changeCompetitionSession } from "../services/competitionSessions";
 
 const router = Router();
@@ -25,14 +26,16 @@ async function creditContributor(taskId: number, userId: number): Promise<void> 
 
 router.get("/time-entries", async (req, res) => {
   try {
+    // Read-only. This handler used to repair stale statuses with one UPDATE per
+    // row on every 15-second poll from every tab; that repair now runs once at
+    // boot (storage.repairTimeEntryStatuses). The same rule is applied to the
+    // response here, so a row that slips into a stale state still displays right.
     const entries = await storage.getTimeEntries();
     for (const entry of entries) {
       if (entry.kind === "competition" || entry.status === "rejected") continue;
       if (entry.checkOutAt && entry.roundedMinutes != null && entry.checkOutConfirmedBy && entry.status !== 'completed') {
-        await storage.updateTimeEntry(entry.id, { status: 'completed' });
         entry.status = 'completed';
       } else if (entry.checkOutAt && entry.status === 'checked_in') {
-        await storage.updateTimeEntry(entry.id, { status: 'pending_check_out' });
         entry.status = 'pending_check_out';
       }
     }
@@ -436,6 +439,14 @@ router.patch("/time-entries/:id/set-working-on", async (req, res) => {
     if (entry.checkOutAt || entry.status === "completed") {
       return res.status(400).json({ error: "That session is already closed" });
     }
+    // "Managing work" defaults are for Coaches/Captains clocking themselves.
+    if (generalTaskId != null) {
+      const gt = await storage.getGeneralTask(parseInt(generalTaskId));
+      if (!gt) return res.status(404).json({ error: "General task not found" });
+      if (gt.forLeadership && !hasAnyRole(await getUserRoles(entry.userId), LEADERSHIP_DEFAULT_ROLES)) {
+        return res.status(400).json({ error: "That activity is only for Coaches and Captains" });
+      }
+    }
     // A retired board's work is not something to put anyone on.
     if (taskId != null) {
       const task = await storage.getTask(parseInt(taskId));
@@ -473,6 +484,122 @@ router.patch("/time-entries/:id/set-working-on", async (req, res) => {
   } catch (error) {
     console.error("Error setting working-on:", error);
     res.status(500).json({ error: "Failed to update working task" });
+  }
+});
+
+/**
+ * Crew check-in: a leader picks a task they oversee and puts a group of members
+ * on it in one go. For each member:
+ *  - not clocked in → a Shop session is opened for them (pending a coach's
+ *    confirmation, exactly like a self check-in) and pointed at the task;
+ *  - clocked in on Shop/Class hours → moved onto the task, crediting the task
+ *    they're leaving, same as a Retask;
+ *  - already on it, or clocked into hours that don't take a task → left alone.
+ * Each member is handled independently and reported back, so one failure
+ * doesn't undo the rest. The leader's roles are re-read from the database
+ * rather than trusted from the 30-day session token.
+ */
+router.post("/time-entries/crew", async (req, res) => {
+  try {
+    const leaderId = req.userId!;
+    const leader = await storage.getUser(leaderId);
+    if (!leader || leader.archived || !hasAnyRole((leader.roles as string[]) || [], CREW_LEADER_ROLES)) {
+      return res.status(403).json({ error: "Only leadership can check in a crew" });
+    }
+
+    const taskId = req.body.taskId != null ? parseInt(req.body.taskId) : null;
+    const generalTaskId = req.body.generalTaskId != null ? parseInt(req.body.generalTaskId) : null;
+    if ((taskId === null) === (generalTaskId === null) || Number.isNaN(taskId) || Number.isNaN(generalTaskId)) {
+      return res.status(400).json({ error: "Pick exactly one task or general task" });
+    }
+    const rawIds: unknown[] = Array.isArray(req.body.userIds) ? req.body.userIds : [];
+    const userIds = [...new Set(rawIds.map(id => parseInt(String(id))).filter(id => Number.isFinite(id) && id > 0))];
+    if (userIds.length === 0) return res.status(400).json({ error: "Pick at least one member" });
+    if (userIds.length > MAX_CREW_SIZE) return res.status(400).json({ error: `At most ${MAX_CREW_SIZE} members at a time` });
+
+    let title: string;
+    if (taskId !== null) {
+      const task = await storage.getTask(taskId);
+      if (!task) return res.status(404).json({ error: "Task not found" });
+      const project = await storage.getProject(task.projectId);
+      if (!project || project.archived) return res.status(400).json({ error: "That task is on an archived board" });
+      if (task.status === "Complete") return res.status(400).json({ error: "That task is already complete" });
+      const leaderShape = { id: leaderId, roles: (leader.roles as string[]) || [], departments: (leader.departments as string[]) || [] };
+      if (!oversees(leaderShape, task, project)) {
+        return res.status(403).json({ error: "You can only put people on tasks you oversee" });
+      }
+      title = task.title;
+    } else {
+      const gt = await storage.getGeneralTask(generalTaskId!);
+      if (!gt || !gt.active) return res.status(404).json({ error: "General task not found" });
+      if (gt.forLeadership) return res.status(400).json({ error: "That activity is only for Coaches and Captains themselves" });
+      title = gt.name;
+    }
+
+    const usersById = new Map((await storage.getUsers()).map(u => [u.id, u]));
+    const outcomes: CrewOutcome[] = [];
+    for (const userId of userIds) {
+      try {
+        const member = usersById.get(userId);
+        if (!member || member.archived) { outcomes.push({ userId, result: "skipped", reason: "Not an active member" }); continue; }
+        if (userId === leaderId) { outcomes.push({ userId, result: "skipped", reason: "Check yourself in from your own card" }); continue; }
+
+        let entry = await storage.getOpenTimeEntry(userId);
+        if (entry) {
+          if (!(TASK_LINKED_CATEGORIES as readonly string[]).includes(entry.kind)) {
+            outcomes.push({ userId, result: "skipped", reason: `Clocked into ${entry.kind} hours` });
+            continue;
+          }
+          const onIt = taskId !== null ? entry.workingOnTaskId === taskId : entry.workingOnGeneralTaskId === generalTaskId;
+          if (onIt) { outcomes.push({ userId, result: "already_on", entryId: entry.id }); continue; }
+        }
+
+        const checkingIn = !entry;
+        if (!entry) {
+          entry = await storage.createTimeEntry({
+            userId,
+            checkInAt: new Date(),
+            status: "pending_check_in",
+            kind: "shop",
+            calendarEventId: null,
+          });
+          await storage.createTimeEntryAudit({
+            entryId: entry.id,
+            actorId: leaderId,
+            actionType: "crew_check_in",
+            newValues: { checkInAt: entry.checkInAt, kind: "shop", checkedInBy: leaderId },
+          });
+        }
+
+        const previous = { workingOnTaskId: entry.workingOnTaskId ?? null, workingOnGeneralTaskId: entry.workingOnGeneralTaskId ?? null };
+        const { closed } = await storage.setWorkingOn(entry.id, taskId, generalTaskId, leaderId);
+        if (closed?.taskId && closed.taskId !== taskId) await creditContributor(closed.taskId, userId);
+        await storage.createTimeEntryAudit({
+          entryId: entry.id,
+          actorId: leaderId,
+          actionType: "crew_assign",
+          previousValues: previous,
+          newValues: { workingOnTaskId: taskId, workingOnGeneralTaskId: generalTaskId },
+        });
+
+        if (checkingIn) {
+          outcomes.push({ userId, result: "checked_in", entryId: entry.id });
+        } else {
+          let fromTitle: string | null = null;
+          if (previous.workingOnTaskId) fromTitle = (await storage.getTask(previous.workingOnTaskId))?.title ?? null;
+          else if (previous.workingOnGeneralTaskId) fromTitle = (await storage.getGeneralTask(previous.workingOnGeneralTaskId))?.name ?? null;
+          outcomes.push({ userId, result: "moved", entryId: entry.id, fromTitle });
+        }
+      } catch (e) {
+        console.error(`Crew check-in failed for user ${userId}:`, e);
+        outcomes.push({ userId, result: "skipped", reason: "Something went wrong — try them again" });
+      }
+    }
+
+    res.json({ title, outcomes });
+  } catch (error) {
+    console.error("Error in crew check-in:", error);
+    res.status(500).json({ error: "Failed to check in the crew" });
   }
 });
 
@@ -522,7 +649,7 @@ router.get("/general-tasks", async (req, res) => {
   try {
     const includeArchived = req.query.includeArchived === 'true';
     if (includeArchived) {
-      const requesterId = parseInt(req.query.requesterId as string);
+      const requesterId = req.userId!;
       if (!requesterId) return res.status(400).json({ error: "requesterId required for includeArchived" });
       const actorRoles = await getUserRoles(requesterId);
       if (!hasAnyRole(actorRoles, ['Coach'])) {
@@ -545,7 +672,7 @@ router.post("/general-tasks", async (req, res) => {
     if (!hasAnyRole(actorRoles, COACH_CAPTAIN)) {
       return res.status(403).json({ error: "Only coaches and captains can create general tasks" });
     }
-    const task = await storage.createGeneralTask({ name, description: description || '', active: true, createdBy: parseInt(createdBy) });
+    const task = await storage.createGeneralTask({ name, description: description || '', active: true, forLeadership: req.body.forLeadership === true, createdBy: parseInt(createdBy) });
     res.json(task);
   } catch (error) {
     console.error("Error creating general task:", error);
@@ -566,6 +693,7 @@ router.put("/general-tasks/:id", async (req, res) => {
     if (fields.name !== undefined) sanitized.name = fields.name;
     if (fields.description !== undefined) sanitized.description = fields.description || '';
     if (fields.active !== undefined) sanitized.active = fields.active;
+    if (fields.forLeadership !== undefined) sanitized.forLeadership = fields.forLeadership === true;
     const updated = await storage.updateGeneralTask(id, sanitized);
     if (!updated) return res.status(404).json({ error: "General task not found" });
     res.json(updated);

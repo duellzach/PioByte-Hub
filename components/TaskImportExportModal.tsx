@@ -1,3 +1,6 @@
+import { errorMessage } from '../utils/errors';
+import Modal from './ui/Modal';
+import { useGuardedClose } from './ui/unsaved';
 import React, { useMemo, useState } from 'react';
 import { X, FileSpreadsheet, Download, Upload, Sparkles, Loader2, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useTeamSettings } from '../contexts/TeamSettingsContext';
@@ -50,6 +53,8 @@ const TaskImportExportModal: React.FC<TaskImportExportModalProps> = ({ project, 
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<{ created: number; errors: { row: number; message: string }[] } | null>(null);
   const [copied, setCopied] = useState(false);
+  // A parsed file that hasn't been imported yet is work worth keeping.
+  const close = useGuardedClose(tab === 'import' && drafts.length > 0 && !importResult && !importing, onClose, 'The tasks you loaded haven\'t been imported yet.');
 
   const ctx = useMemo(() => ({
     users,
@@ -149,7 +154,7 @@ const TaskImportExportModal: React.FC<TaskImportExportModalProps> = ({ project, 
         setDrafts([]); setRowErrors([]); setRowWarnings([]); setExcluded(new Set()); setFileName('');
       }
     } catch (e: any) {
-      setParseError(e?.message || 'Import failed.');
+      setParseError(errorMessage(e, 'Import failed.'));
     } finally {
       setImporting(false);
     }
@@ -182,7 +187,7 @@ const TaskImportExportModal: React.FC<TaskImportExportModalProps> = ({ project, 
   };
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] p-4" onClick={onClose}>
+    <Modal onClose={close} z={60} label="Import or export tasks">
       <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-3xl max-h-[90vh] overflow-y-auto shadow-2xl border-t-8 border-teamColor" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between p-6 border-b border-slate-100 dark:border-slate-700 sticky top-0 bg-white dark:bg-slate-800 z-10">
           <div className="flex items-center gap-3">
@@ -192,7 +197,7 @@ const TaskImportExportModal: React.FC<TaskImportExportModalProps> = ({ project, 
               <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">{project.name}</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"><X size={22} /></button>
+          <button onClick={close} aria-label="Close" className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"><X size={22} /></button>
         </div>
 
         <div className="px-6 pt-4">
@@ -300,7 +305,7 @@ const TaskImportExportModal: React.FC<TaskImportExportModalProps> = ({ project, 
           </div>
         )}
       </div>
-    </div>
+    </Modal>
   );
 };
 

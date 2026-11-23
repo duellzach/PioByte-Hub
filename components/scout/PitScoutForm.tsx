@@ -1,3 +1,5 @@
+import Modal from '../ui/Modal';
+import { useDirty, useGuardedClose } from '../ui/unsaved';
 import React, { useState } from 'react';
 import { X, Camera, Image, Loader2 } from 'lucide-react';
 import { RatingSlider, StarRating, TagInput } from './shared';
@@ -42,9 +44,10 @@ const PitScoutForm: React.FC<PitScoutFormProps> = ({
     }
   };
 
+  const close = useGuardedClose(useDirty(pitForm, show), onClose, 'This pit report hasn\'t been saved.');
   if (!show) return null;
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[110] flex items-center justify-center p-4 animate-in fade-in duration-300">
+    <Modal onClose={close} z={110} label="Pit scouting">
       <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[40px] w-full max-w-2xl max-h-[90vh] overflow-auto p-6 md:p-10 shadow-2xl border-t-8 border-teamColor">
         <div className="flex justify-between items-start mb-6 md:mb-8">
           <div>
@@ -53,7 +56,7 @@ const PitScoutForm: React.FC<PitScoutFormProps> = ({
             </h2>
             <p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest mt-1">Pit scouting form</p>
           </div>
-          <button onClick={onClose} className="p-2 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 rounded-xl transition-all">
+          <button onClick={close} aria-label="Close" className="p-2 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 rounded-xl transition-all">
             <X size={20} />
           </button>
         </div>
@@ -169,7 +172,7 @@ const PitScoutForm: React.FC<PitScoutFormProps> = ({
           <StarRating value={pitForm.coreValuesRating} onChange={(v) => setPitForm({ ...pitForm, coreValuesRating: v })} label="Alliance Interest" max={3} />
 
           <div className="flex gap-3 pt-2">
-            <button type="button" onClick={onClose}
+            <button type="button" onClick={close}
               className="flex-1 py-3 border-2 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-400 rounded-[24px] font-black uppercase tracking-widest text-sm hover:bg-slate-50 dark:hover:bg-slate-700 transition-all">
               Cancel
             </button>
@@ -180,7 +183,7 @@ const PitScoutForm: React.FC<PitScoutFormProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 

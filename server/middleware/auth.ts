@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { SESSION_COOKIE, verifySession } from "../security";
+import { getUserAuth, isGuestTokenActive } from "../services/authCache";
+import { overwriteActorFields } from "./actorFields";
 
 // Augment Express's Request with the authenticated identity.
 declare global {
@@ -73,7 +75,7 @@ function guestEventScopeOk(path: string, eventId: number): boolean {
   return true;
 }
 
-export function authenticate(req: Request, res: Response, next: NextFunction) {
+export async function authenticate(req: Request, res: Response, next: NextFunction) {
   const path = req.path; // path within the /api router, e.g. "/users"
   if (isPublic(req.method, path)) return next();
 
@@ -86,12 +88,25 @@ export function authenticate(req: Request, res: Response, next: NextFunction) {
     if (!guestAllowed(req.method, path) || !guestEventScopeOk(path, session.eventId)) {
       return res.status(403).json({ error: "Guests have read-only access to scouting for their event" });
     }
+    // Tokens from before PINs were revocable carry no `gid` — make them
+    // re-enter the PIN once rather than live on unchecked.
+    if (!session.gid || !(await isGuestTokenActive(session.gid))) {
+      return res.status(401).json({ error: "This guest PIN is no longer active" });
+    }
     req.guestEventId = session.eventId;
     return next();
   }
 
+  // Roles and account status come from the database, not the token: archiving
+  // someone or changing their roles takes effect on their next request, and a
+  // password change (token_version bump) ends every other session.
+  const auth = await getUserAuth(session.userId);
+  if (!auth || auth.archived || (session.tv ?? 0) !== auth.tokenVersion) {
+    return res.status(401).json({ error: "Your session has ended. Please sign in again." });
+  }
+
   req.userId = session.userId;
-  req.userRoles = session.roles || [];
+  req.userRoles = auth.roles;
 
   // Trust the session, never the client, for "who is acting". Existing routes
   // read the actor id from these body/query fields to run role checks and set
@@ -100,27 +115,6 @@ export function authenticate(req: Request, res: Response, next: NextFunction) {
   // alone because it denotes the *subject* of an action, not the actor.
   overwriteActorFields(req);
   next();
-}
-
-const ACTOR_FIELDS = [
-  "requesterId",
-  "createdBy",
-  "coachId",
-  "actorId",
-  "grantedBy",
-  "trainerId",
-  "updatedBy",
-  "deletedBy",
-  "authorId",
-];
-
-function overwriteActorFields(req: Request) {
-  const uid = req.userId;
-  if (uid === undefined) return;
-  for (const f of ACTOR_FIELDS) {
-    if (req.body && typeof req.body === "object" && f in req.body) req.body[f] = uid;
-    if (req.query && f in req.query) (req.query as any)[f] = String(uid);
-  }
 }
 
 /** Route guard: require the caller to hold at least one of the given roles. */

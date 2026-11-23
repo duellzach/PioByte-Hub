@@ -62,7 +62,7 @@ router.put("/fullscreen-alerts/:id", async (req, res) => {
 router.delete("/fullscreen-alerts/:id", async (req, res) => {
   try {
     const id = parseInt(req.params.id);
-    const actorId = parseInt(req.query.actorId as string);
+    const actorId = req.userId!;
     if (!actorId) return res.status(400).json({ error: "actorId query param is required" });
     const actor = await storage.getUser(actorId);
     const actorRoles: string[] = actor?.roles || [];

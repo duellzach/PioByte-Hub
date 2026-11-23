@@ -1,6 +1,10 @@
+import { toast, confirmDialog } from './ui/feedback';
+import { errorMessage } from '../utils/errors';
+import Modal from './ui/Modal';
+import { useDirty, useGuardedClose } from './ui/unsaved';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { AppState, TimeEntry, TimeEntryAudit, Role, AvailableTask, GeneralTask, TimeEntryWithTaskInfo } from '../types';
-import { Clock, LogIn, LogOut, Check, X, Edit3, History, AlertCircle, ChevronDown, ChevronUp, Users, Plus, Trash2, Trophy, MapPin, Briefcase, ListChecks, CheckSquare, Square, Loader2, Pencil, Archive, Repeat, Shuffle } from 'lucide-react';
+import { Clock, LogIn, LogOut, Check, X, Edit3, History, AlertCircle, ChevronDown, ChevronUp, Users, Plus, Trash2, Trophy, MapPin, Briefcase, ListChecks, CheckSquare, Square, Loader2, Pencil, Archive, Repeat, Shuffle, HardHat, Compass } from 'lucide-react';
 import { api } from '../services/api';
 import { liveCompetitionEvents, isClassCheckInWindowOpen, isSchoolDay } from '../utils/dates';
 import { useTeamTime } from '../utils/timeFormat';
@@ -11,6 +15,8 @@ import { LEADERSHIP_ALL, hasAnyRole, CLASS_MEMBER_ROLE } from '../shared/roles';
 import { presentEntries as selectPresent, groupByCategory, untaskedCount as countUntasked, workingOnLabel, presenceDisplayNames } from '../utils/presence';
 import { buildTaskSuggestions } from '../utils/taskSuggestions';
 import TaskPickerModal from './TaskPickerModal';
+import CrewCheckInModal from './CrewCheckInModal';
+import { LEADERSHIP_DEFAULT_ROLES } from '../shared/crew';
 import CompetitionAttendanceReview from './CompetitionAttendanceReview';
 
 /** An in-flight "what are you working on?" prompt — see `taskPicker` below. */
@@ -113,7 +119,8 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
   const [showGenTaskSettings, setShowGenTaskSettings] = useState(false);
   const [genTasks, setGenTasks] = useState<GeneralTask[]>([]);
   const [genTasksLoading, setGenTasksLoading] = useState(false);
-  const [genTaskForm, setGenTaskForm] = useState({ name: '', description: '' });
+  const [genTaskForm, setGenTaskForm] = useState({ name: '', description: '', forLeadership: false });
+  const [showCrewCheckIn, setShowCrewCheckIn] = useState(false);
   const [editingGenTask, setEditingGenTask] = useState<GeneralTask | null>(null);
   const [bulkForm, setBulkForm] = useState<{ 
     selectedUsers: string[]; 
@@ -328,7 +335,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
       setAvailableAssignedTasks([]);
       setAvailableOpenTasks([]);
       setAvailableGeneralTasks([]);
-      setTaskPickerError(error?.message || 'Could not load the task list.');
+      setTaskPickerError(errorMessage(error, 'Could not load the task list.'));
     } finally {
       setTaskPickerLoading(false);
     }
@@ -402,7 +409,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
         option.event ? { kind: option.event.type, calendarEventId: option.event.id } : { kind: option.kind },
       );
     } catch (error: any) {
-      setTaskPickerError(error?.message || 'Could not check in. Try again.');
+      setTaskPickerError(errorMessage(error, 'Could not check in. Try again.'));
       setCheckInLoading(false);
       return;
     }
@@ -411,7 +418,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
       try {
         await api.timeEntries.setWorkingOn(parseInt(entry.id), currentUserId, taskId, generalTaskId);
       } catch (error: any) {
-        alert(`You're checked in, but the task couldn't be set: ${error?.message || 'unknown error'}. Use Pick Task to try again.`);
+        toast.error(`You're checked in, but the task couldn't be set: ${errorMessage(error, 'unknown error')}. Use Pick Task to try again.`);
       }
     }
     setCheckInLoading(false);
@@ -455,11 +462,17 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
       await api.timeEntries.setWorkingOn(session.entryId, session.subjectUserId, taskId, generalTaskId);
       setTaskPicker(null);
     } catch (error: any) {
-      setTaskPickerError(error?.message || 'Could not update the task.');
+      setTaskPickerError(errorMessage(error, 'Could not update the task.'));
       return;
     }
     onRefresh();
   };
+
+  // Pop-up forms: ask before throwing away edits.
+  const closeApprove = useGuardedClose(useDirty({ approveMinutes, approveReason }, !!showApproveModal), () => setShowApproveModal(null));
+  const closeEditEntry = useGuardedClose(useDirty(editForm, !!editingEntry), () => setEditingEntry(null));
+  const closeCheckout = useGuardedClose(useDirty(checkoutHandoffNote, showCheckoutModal), () => setShowCheckoutModal(false), 'Your check-out note hasn\'t been saved.');
+  const closeGenTasks = useGuardedClose(useDirty(genTaskForm, showGenTaskSettings), () => setShowGenTaskSettings(false));
 
   const openCheckoutModal = () => {
     if (!myOpenEntry) return;
@@ -484,7 +497,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
     } catch (error: any) {
       console.error('Check-out failed:', error);
       // Keep the modal (and the typed note) open so nothing is lost.
-      setCheckoutError(error?.message || 'Check-out failed — your note has not been saved yet. Try again.');
+      setCheckoutError(errorMessage(error, 'Check-out failed — your note has not been saved yet. Try again.'));
     } finally {
       setCheckoutLoading(false);
     }
@@ -506,11 +519,11 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
     if (!genTaskForm.name.trim()) return;
     try {
       if (editingGenTask) {
-        await api.generalTasks.update(editingGenTask.id, { name: genTaskForm.name, description: genTaskForm.description || '' }, currentUserId);
+        await api.generalTasks.update(editingGenTask.id, { name: genTaskForm.name, description: genTaskForm.description || '', forLeadership: genTaskForm.forLeadership }, currentUserId);
       } else {
-        await api.generalTasks.create(genTaskForm.name, genTaskForm.description || '', currentUserId);
+        await api.generalTasks.create(genTaskForm.name, genTaskForm.description || '', currentUserId, genTaskForm.forLeadership);
       }
-      setGenTaskForm({ name: '', description: '' });
+      setGenTaskForm({ name: '', description: '', forLeadership: false });
       setEditingGenTask(null);
       loadGenTasks();
     } catch (error) {
@@ -528,7 +541,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
   };
 
   const handleDeleteGenTask = async (id: number) => {
-    if (!window.confirm('Delete this general task permanently?')) return;
+    if (!(await confirmDialog({ title: 'Delete this general task?', message: 'It will be removed permanently.', confirmLabel: 'Delete', danger: true }))) return;
     try {
       await api.generalTasks.delete(id, currentUserId);
       loadGenTasks();
@@ -557,7 +570,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
   const handleApproveAll = async () => {
     const queue = pendingApprovals;
     if (queue.length === 0) return;
-    if (!confirm(`Approve all ${queue.length} pending entr${queue.length === 1 ? 'y' : 'ies'}?`)) return;
+    if (!(await confirmDialog({ title: `Approve all ${queue.length} pending entr${queue.length === 1 ? 'y' : 'ies'}?`, confirmLabel: 'Approve all' }))) return;
     setApproveAllLoading(true);
     let failed = 0;
     for (const entry of queue) {
@@ -573,7 +586,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
     }
     setApproveAllLoading(false);
     onRefresh();
-    if (failed > 0) alert(`${failed} of ${queue.length} could not be approved. The rest went through.`);
+    if (failed > 0) toast.error(`${failed} of ${queue.length} could not be approved. The rest went through.`);
   };
 
   const handleCoachCheckOut = async (entryId: string, userId: string) => {
@@ -630,7 +643,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
   };
 
   const handleDelete = async (entryId: string) => {
-    if (!confirm('Are you sure you want to delete this time entry? This cannot be undone.')) return;
+    if (!(await confirmDialog({ title: 'Delete this time entry?', message: 'This cannot be undone.', confirmLabel: 'Delete', danger: true }))) return;
     try {
       await api.timeEntries.delete(parseInt(entryId), currentUserId);
       onRefresh();
@@ -760,7 +773,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
       await fetchCompCheckins(selectedCompEventId!);
       onRefresh();
     } catch (e: any) {
-      alert(e.message || 'Check-out failed');
+      toast.error(errorMessage(e, 'Check-out failed'));
     } finally {
       setCompLoading(false);
     }
@@ -782,17 +795,17 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
       loadMyTotals();
       onRefresh();
     } catch (e: any) {
-      alert(e.message || 'Approve failed');
+      toast.error(errorMessage(e, 'Approve failed'));
     }
   };
 
   const handleCompDelete = async (id: number) => {
-    if (!confirm('Delete this competition check-in record?')) return;
+    if (!(await confirmDialog({ title: 'Delete this competition check-in record?', confirmLabel: 'Delete', danger: true }))) return;
     try {
       await api.competitionCheckins.delete(id, currentUserId);
       if (selectedCompEventId) await fetchCompCheckins(selectedCompEventId);
       onRefresh();
-    } catch (e: any) { alert(e.message || 'Delete failed'); }
+    } catch (e: any) { toast.error(errorMessage(e, 'Delete failed')); }
   };
 
   const openCompAudit = async (checkinId: number, userName: string) => {
@@ -1151,7 +1164,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
                                 await api.competitionCheckins.reject(pendingSession.id, currentUserId);
                                 if (selectedCompEventId) await fetchCompCheckins(selectedCompEventId);
                                 onRefresh();
-                              } catch (e: any) { alert(e.message || 'Reject failed'); }
+                              } catch (e: any) { toast.error(errorMessage(e, 'Reject failed')); }
                             }}
                             className="flex items-center gap-1 px-3 py-2 bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-400 rounded-lg font-bold text-[10px] uppercase hover:bg-red-200 dark:hover:bg-red-900/60 transition-all"
                           >
@@ -1166,7 +1179,9 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
                               await api.competitionCheckins.checkOut(openSession.id);
                               if (selectedCompEventId) await fetchCompCheckins(selectedCompEventId);
                               onRefresh();
-                            } catch {}
+                            } catch (e) {
+                              toast.error(errorMessage(e, 'Check-out failed'));
+                            }
                           }}
                           className="flex items-center gap-1 px-3 py-2 bg-orange-500 text-white rounded-lg font-bold text-[10px] uppercase hover:bg-orange-600 transition-all"
                         >
@@ -1206,14 +1221,14 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
       )}
 
       {showApproveModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[100] p-4 animate-in fade-in duration-300">
+        <Modal onClose={closeApprove} z={100} label="Approve competition time">
           <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-sm p-6 shadow-2xl border-t-8 border-green-500">
             <div className="flex justify-between items-start mb-5">
               <div>
                 <h3 className="text-lg font-black text-slate-900 dark:text-white uppercase">Approve Attendance</h3>
                 <p className="text-[10px] text-slate-400 font-bold uppercase">{showApproveModal.userName}</p>
               </div>
-              <button onClick={() => setShowApproveModal(null)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors"><X size={16} /></button>
+              <button onClick={closeApprove} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors"><X size={16} /></button>
             </div>
             <div>
                 <label className="block text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-2">Approved Minutes (rounded to 15; whole numbers only)</label>
@@ -1239,22 +1254,22 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
               ) : <p className="mt-2 text-[10px] text-slate-500 dark:text-slate-400">Computed from the recorded duration: {computed} minutes.</p>;
             })()}
             <div className="flex gap-3 mt-5">
-              <button onClick={() => setShowApproveModal(null)} className="flex-1 py-3 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-black rounded-xl text-xs uppercase hover:bg-slate-200 transition-all">Cancel</button>
+              <button onClick={closeApprove} className="flex-1 py-3 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-black rounded-xl text-xs uppercase hover:bg-slate-200 transition-all">Cancel</button>
               <button onClick={handleCompApprove} disabled={(approveMinutes !== '' && (!Number.isFinite(Number(approveMinutes)) || !Number.isInteger(Number(approveMinutes)) || Number(approveMinutes) < 0)) || (approveMinutes !== '' && Number(approveMinutes) !== computedCompetitionMinutes(showApproveModal) && approveReason.trim().length < 8)} className="flex-1 py-3 bg-green-600 text-white font-black rounded-xl text-xs uppercase hover:bg-green-700 shadow-lg shadow-green-600/20 transition-all disabled:opacity-50">Approve</button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {compAuditModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[100] p-4 animate-in fade-in duration-300">
+        <Modal onClose={() => setCompAuditModal(null)} z={100} label="Competition time history">
           <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-md p-6 shadow-2xl border-t-8 border-slate-500">
             <div className="flex justify-between items-start mb-5">
               <div>
                 <h3 className="text-lg font-black text-slate-900 dark:text-white uppercase">Competition Audit Trail</h3>
                 <p className="text-[10px] text-slate-400 font-bold uppercase">{compAuditModal.userName}</p>
               </div>
-              <button onClick={() => setCompAuditModal(null)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors"><X size={16} /></button>
+              <button onClick={() => setCompAuditModal(null)} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors"><X size={16} /></button>
             </div>
             {compAuditLoading ? (
               <div className="flex items-center justify-center py-8">
@@ -1289,7 +1304,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
               </div>
             )}
           </div>
-        </div>
+        </Modal>
       )}
 
       {isCoach && pendingApprovals.length > 0 && (
@@ -1388,6 +1403,14 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
             }`}>
               {untaskedCount} without a task
             </span>
+          )}
+          {isLeadership && (
+            <button
+              onClick={() => setShowCrewCheckIn(true)}
+              className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-900 dark:bg-slate-200 text-white dark:text-slate-900 rounded-lg font-black text-[9px] uppercase tracking-widest hover:opacity-90 transition-all"
+            >
+              <HardHat size={12} /> Check In a Crew
+            </button>
           )}
         </div>
 
@@ -1736,14 +1759,14 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
       )}
 
       {editingEntry && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[100] p-4 animate-in fade-in duration-300">
+        <Modal onClose={closeEditEntry} z={100} label="Edit time entry">
           <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[32px] w-full max-w-lg p-6 md:p-10 shadow-2xl border-t-8 border-teamColor">
             <div className="flex justify-between items-start mb-6">
               <div>
                 <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white uppercase tracking-tight">Edit Time Entry</h2>
                 <p className="text-slate-400 dark:text-slate-500 text-xs font-bold uppercase">{getUserName(editingEntry.userId)}</p>
               </div>
-              <button onClick={() => setEditingEntry(null)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
+              <button onClick={closeEditEntry} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
                 <X size={18} />
               </button>
             </div>
@@ -1784,7 +1807,11 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
+      )}
+
+      {showCrewCheckIn && state.currentUser && (
+        <CrewCheckInModal state={state} onClose={() => setShowCrewCheckIn(false)} onDone={onRefresh} />
       )}
 
       {taskPicker && (
@@ -1801,7 +1828,12 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
             loading={taskPickerLoading}
             assignedTasks={availableAssignedTasks}
             openTasks={availableOpenTasks}
-            generalTasks={availableGeneralTasks}
+            generalTasks={availableGeneralTasks.filter(g => !g.forLeadership)}
+            pinnedGeneralTasks={
+              taskPicker.mode !== 'reassign' && hasAnyRole(state.currentUser?.roles ?? [], LEADERSHIP_DEFAULT_ROLES)
+                ? availableGeneralTasks.filter(g => g.forLeadership)
+                : []
+            }
             userNameFor={(id) => getUserName(String(id))}
             selectedTaskId={taskPicker.currentTaskId}
             selectedGeneralTaskId={taskPicker.currentGeneralTaskId}
@@ -1834,7 +1866,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
       )}
 
       {showCheckoutModal && myOpenEntry && (() => { const hasCheckoutTask = !!(myOpenEntry.workingOnTaskId || myOpenEntry.workingOnGeneralTaskId); return (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center z-[100] p-0 sm:p-4 animate-in fade-in duration-300">
+        <Modal onClose={closeCheckout} z={100} sheet label="Check out">
           <div className="bg-white dark:bg-slate-800 rounded-t-3xl sm:rounded-2xl w-full sm:max-w-lg p-6 shadow-2xl">
             <div className="flex justify-between items-start mb-5">
               <div>
@@ -1844,7 +1876,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
                   {myOpenEntry.workingOnGeneralTaskName && <><ListChecks size={9} /> {myOpenEntry.workingOnGeneralTaskName}</>}
                 </p>
               </div>
-              <button onClick={() => setShowCheckoutModal(false)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
+              <button onClick={closeCheckout} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
                 <X size={18} />
               </button>
             </div>
@@ -1903,18 +1935,18 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
               })()}
             </div>
           </div>
-        </div>
+        </Modal>
       ); })()}
 
       {showGenTaskSettings && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[100] p-4 animate-in fade-in duration-300">
+        <Modal onClose={closeGenTasks} z={100} label="General tasks">
           <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-lg p-6 shadow-2xl max-h-[85vh] flex flex-col">
             <div className="flex justify-between items-start mb-5">
               <div>
                 <h2 className="text-lg font-black text-slate-900 dark:text-white uppercase tracking-tight">General Tasks</h2>
                 <p className="text-slate-400 dark:text-slate-500 text-[10px] font-bold uppercase mt-0.5">Always-available recurring tasks for check-in</p>
               </div>
-              <button onClick={() => setShowGenTaskSettings(false)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
+              <button onClick={closeGenTasks} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
                 <X size={18} />
               </button>
             </div>
@@ -1934,9 +1966,18 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
                 placeholder="Description (optional)"
                 className="w-full p-2.5 bg-white dark:bg-slate-700 border-2 border-slate-200 dark:border-slate-600 rounded-xl outline-none focus:border-teamColor dark:text-white font-medium text-sm"
               />
+              <label className="flex items-start gap-2 text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={genTaskForm.forLeadership}
+                  onChange={e => setGenTaskForm(f => ({ ...f, forLeadership: e.target.checked }))}
+                  className="mt-0.5"
+                />
+                <span>Managing-work default — pinned at the top of Coach and Captain check-ins, hidden from everyone else</span>
+              </label>
               <div className="flex gap-2">
                 {editingGenTask && (
-                  <button onClick={() => { setEditingGenTask(null); setGenTaskForm({ name: '', description: '' }); }} className="flex-1 py-2.5 bg-slate-200 dark:bg-slate-600 text-slate-700 dark:text-slate-300 rounded-xl font-black text-xs uppercase">Cancel</button>
+                  <button onClick={() => { setEditingGenTask(null); setGenTaskForm({ name: '', description: '', forLeadership: false }); }} className="flex-1 py-2.5 bg-slate-200 dark:bg-slate-600 text-slate-700 dark:text-slate-300 rounded-xl font-black text-xs uppercase">Cancel</button>
                 )}
                 <button
                   onClick={handleSaveGenTask}
@@ -1957,11 +1998,14 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
                 genTasks.map(gt => (
                   <div key={gt.id} className={`flex items-center gap-3 p-3 rounded-xl border-2 ${gt.active ? 'border-slate-100 dark:border-slate-700' : 'border-dashed border-slate-200 dark:border-slate-700 opacity-60'}`}>
                     <div className="flex-1 min-w-0">
-                      <p className={`text-sm font-black truncate ${gt.active ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400 line-through'}`}>{gt.name}</p>
+                      <p className={`text-sm font-black truncate flex items-center gap-1.5 ${gt.active ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400 line-through'}`}>
+                        {gt.forLeadership && <Compass size={12} className="text-teal-600 shrink-0" aria-label="Managing-work default" />}
+                        <span className="truncate">{gt.name}</span>
+                      </p>
                       {gt.description && <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">{gt.description}</p>}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <button onClick={() => { setEditingGenTask(gt); setGenTaskForm({ name: gt.name, description: gt.description || '' }); }} className="p-1.5 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded-lg text-blue-600 transition-colors">
+                      <button onClick={() => { setEditingGenTask(gt); setGenTaskForm({ name: gt.name, description: gt.description || '', forLeadership: !!gt.forLeadership }); }} className="p-1.5 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded-lg text-blue-600 transition-colors">
                         <Pencil size={13} />
                       </button>
                       <button onClick={() => handleToggleGenTaskActive(gt)} className={`p-1.5 rounded-lg transition-colors ${gt.active ? 'hover:bg-amber-100 dark:hover:bg-amber-900/30 text-amber-600' : 'hover:bg-green-100 dark:hover:bg-green-900/30 text-green-600'}`}>
@@ -1978,18 +2022,18 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
               )}
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {auditEntry && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[100] p-4 animate-in fade-in duration-300">
+        <Modal onClose={() => setAuditEntry(null)} z={100} label="Time entry history">
           <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[32px] w-full max-w-lg p-6 md:p-10 shadow-2xl max-h-[80vh] flex flex-col">
             <div className="flex justify-between items-start mb-6">
               <div>
                 <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white uppercase tracking-tight">Audit Log</h2>
                 <p className="text-slate-400 dark:text-slate-500 text-xs font-bold uppercase">{getUserName(auditEntry.userId)} - {formatDate(auditEntry.checkInAt)}</p>
               </div>
-              <button onClick={() => setAuditEntry(null)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
+              <button onClick={() => setAuditEntry(null)} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
                 <X size={18} />
               </button>
             </div>
@@ -2021,7 +2065,7 @@ const TimeTracking: React.FC<TimeTrackingProps> = ({ state, onRefresh }) => {
               )}
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

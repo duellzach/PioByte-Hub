@@ -1,3 +1,4 @@
+import Modal from '../ui/Modal';
 import React from 'react';
 import { ArrowLeft, Trophy, Calendar, Copy, Check, Download, Brain, Trash2 } from 'lucide-react';
 import { isNumericField, type TemplateField } from '../../shared/scoutingTemplates';
@@ -488,7 +489,7 @@ const RobotDashboard: React.FC<RobotDashboardProps> = ({
       })()}
 
       {geminiModal.open && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[200] flex items-end sm:items-center justify-center p-4">
+        <Modal onClose={() => onSetGeminiModal({ open: false, text: '', matchLabel: '' })} z={200} sheet label="Gemini report">
           <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
             <div className="flex items-center justify-between p-6 border-b border-slate-100 dark:border-slate-700">
               <div className="flex items-center gap-3">
@@ -542,7 +543,7 @@ const RobotDashboard: React.FC<RobotDashboardProps> = ({
               </div>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

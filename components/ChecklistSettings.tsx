@@ -1,3 +1,4 @@
+import { errorMessage } from '../utils/errors';
 import React, { useEffect, useState } from 'react';
 import { Plus, Loader2, ArrowUp, ArrowDown, Archive, RotateCcw, Check, X, Edit3 } from 'lucide-react';
 import { api } from '../services/api';
@@ -24,7 +25,7 @@ const ChecklistSettings: React.FC<Props> = ({ isCoach }) => {
   const load = () =>
     api.requirements.checklistItems(isCoach)
       .then(rows => setItems(rows))
-      .catch(e => { setItems([]); setError(e?.message || 'Could not load checklist'); });
+      .catch(e => { setItems([]); setError(errorMessage(e, 'Could not load checklist')); });
 
   useEffect(() => { load(); }, [isCoach]);
 
@@ -32,7 +33,7 @@ const ChecklistSettings: React.FC<Props> = ({ isCoach }) => {
     setBusy(true);
     setError('');
     try { await fn(); await load(); }
-    catch (e: any) { setError(e?.message || 'Something went wrong'); }
+    catch (e: any) { setError(errorMessage(e, 'Something went wrong')); }
     finally { setBusy(false); }
   };
 

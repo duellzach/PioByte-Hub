@@ -1,3 +1,4 @@
+import { errorMessage } from '../utils/errors';
 import React, { useEffect, useState } from 'react';
 import { CalendarDays, Check, Loader2 } from 'lucide-react';
 import { api } from '../services/api';
@@ -31,7 +32,7 @@ const UpcomingCard: React.FC<{ className?: string }> = ({ className = '' }) => {
   const signUp = async (id: number, shiftIds?: number[]) => {
     setBusy(id); setSignupError(null);
     try { await api.events.signup(id, shiftIds); setShiftPicks((p) => ({ ...p, [id]: [] })); await load(); }
-    catch (err: any) { setSignupError({ id, message: err?.message || 'Failed to sign up' }); }
+    catch (err: any) { setSignupError({ id, message: errorMessage(err, 'Failed to sign up') }); }
     finally { setBusy(null); }
   };
   const withdraw = async (id: number, shiftId?: number) => { setBusy(id); try { await api.events.withdraw(id, shiftId); await load(); } catch { /* */ } finally { setBusy(null); } };

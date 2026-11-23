@@ -1,3 +1,6 @@
+import { errorMessage } from '../../utils/errors';
+import Modal from '../ui/Modal';
+import { useGuardedClose } from '../ui/unsaved';
 import React, { useState, useEffect, useMemo } from 'react';
 import { X, Plus, Trash2, RotateCcw, ChevronUp, ChevronDown, Lock, Save, Loader2 } from 'lucide-react';
 import { api } from '../../services/api';
@@ -50,6 +53,7 @@ const TemplateBuilder: React.FC<Props> = ({ seasonId, seasonName, kind, onClose 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const close = useGuardedClose(!loading && JSON.stringify(fields) !== JSON.stringify(savedFields), onClose, 'Your form changes haven\'t been saved.');
 
   useEffect(() => {
     let cancelled = false;
@@ -134,7 +138,7 @@ const TemplateBuilder: React.FC<Props> = ({ seasonId, seasonName, kind, onClose 
       }
       onClose();
     } catch (e: any) {
-      setError(e?.message || 'Failed to save template');
+      setError(errorMessage(e, 'Failed to save template'));
     } finally {
       setSaving(false);
     }
@@ -223,7 +227,7 @@ const TemplateBuilder: React.FC<Props> = ({ seasonId, seasonName, kind, onClose 
   };
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[120] flex items-center justify-center p-4 animate-in fade-in duration-300">
+    <Modal onClose={close} z={120} label="Scouting form builder">
       <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[32px] w-full max-w-3xl max-h-[92vh] overflow-auto shadow-2xl border-t-8 border-teamColor">
         <div className="sticky top-0 bg-white dark:bg-slate-800 p-6 border-b border-slate-100 dark:border-slate-700 flex justify-between items-center z-10">
           <div>
@@ -232,7 +236,7 @@ const TemplateBuilder: React.FC<Props> = ({ seasonId, seasonName, kind, onClose 
             </h2>
             <p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest mt-0.5">{seasonName}</p>
           </div>
-          <button onClick={onClose} className="p-2 bg-slate-50 dark:bg-slate-700 text-slate-400 hover:text-red-600 rounded-xl transition-all"><X size={20} /></button>
+          <button onClick={close} aria-label="Close" className="p-2 bg-slate-50 dark:bg-slate-700 text-slate-400 hover:text-red-600 rounded-xl transition-all"><X size={20} /></button>
         </div>
 
         <div className="p-6 space-y-3">
@@ -260,13 +264,13 @@ const TemplateBuilder: React.FC<Props> = ({ seasonId, seasonName, kind, onClose 
         </div>
 
         <div className="sticky bottom-0 bg-white dark:bg-slate-800 p-6 border-t border-slate-100 dark:border-slate-700 flex gap-3">
-          <button onClick={onClose} className="flex-1 py-3 text-slate-400 font-black hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl uppercase tracking-widest text-xs transition-all">Cancel</button>
+          <button onClick={close} className="flex-1 py-3 text-slate-400 font-black hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl uppercase tracking-widest text-xs transition-all">Cancel</button>
           <button onClick={save} disabled={saving || loading} className="flex-1 py-3 bg-teamColor text-white font-black rounded-xl hover:opacity-90 shadow-lg uppercase tracking-widest text-xs transition-all disabled:opacity-50 flex items-center justify-center gap-2">
             {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />} Save Template
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 

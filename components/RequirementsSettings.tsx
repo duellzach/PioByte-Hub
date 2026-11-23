@@ -1,3 +1,4 @@
+import { errorMessage } from '../utils/errors';
 import React, { useEffect, useState } from 'react';
 import { Target, Plus, Trash2, Loader2, Check } from 'lucide-react';
 import { api } from '../services/api';
@@ -93,7 +94,7 @@ const RequirementsSettings: React.FC<Props> = ({ currentUserId }) => {
     try {
       await api.settings.update({ requesterId: currentUserId ? parseInt(currentUserId) : 0, requirements: req, fundraisingCategories: categories });
       setSaved(true);
-    } catch (e: any) { setError(e?.message || 'Could not save.'); }
+    } catch (e: any) { setError(errorMessage(e, 'Could not save.')); }
     finally { setSaving(false); }
   };
 

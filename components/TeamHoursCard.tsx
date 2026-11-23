@@ -1,3 +1,4 @@
+import { Skeleton } from './ui/Skeleton';
 import React, { useEffect, useState } from 'react';
 import { Clock } from 'lucide-react';
 import { HOUR_CATEGORIES, HOUR_CATEGORY_LABELS, styleFor } from './hourCategoryStyles';
@@ -51,7 +52,10 @@ const TeamHoursCard: React.FC<{ className?: string }> = ({ className = '' }) => 
       </div>
 
       {!totals ? (
-        <p className="text-xs text-slate-400 dark:text-slate-500 font-bold italic">Loading…</p>
+        <div role="status" aria-busy="true" className="space-y-2">
+          <span className="sr-only">Loading team hours…</span>
+          {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-5" />)}
+        </div>
       ) : rows.length === 0 ? (
         <p className="text-xs text-slate-400 dark:text-slate-500 font-bold italic">No confirmed hours logged yet.</p>
       ) : (

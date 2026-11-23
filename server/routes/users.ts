@@ -1,4 +1,6 @@
 import { Router, Request } from "express";
+import { sql } from "drizzle-orm";
+import { users } from "../../shared/schema";
 import { storage } from "../storage";
 import {
   hashPassword,
@@ -9,19 +11,19 @@ import {
   sessionCookieOptions,
 } from "../security";
 import { requireRoles } from "../middleware/auth";
+import { LoginLimiter } from "../services/loginLimiter";
+import { roleCeilingViolation } from "../services/roleCeiling";
+import { GUEST_COOKIE_MAX_AGE_MS } from "../security";
 
 const COACH_CAPTAIN = ["Coach", "Team Captain"];
 
 const router = Router();
 
-const guestLoginAttempts = new Map<string, { count: number; resetAt: number }>();
-const GUEST_RATE_LIMIT = 10;
-const GUEST_RATE_WINDOW_MS = 15 * 60 * 1000;
-
-// Reuse the same IP-based sliding window for password logins.
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-const LOGIN_RATE_LIMIT = 10;
-const LOGIN_RATE_WINDOW_MS = 15 * 60 * 1000;
+// Failures only, keyed per account (and per PIN attempt source), so a whole
+// class signing in from one school IP never trips it. See loginLimiter.ts.
+const WINDOW_MS = 15 * 60 * 1000;
+const loginLimiter = new LoginLimiter({ perKey: 10, perIp: 100, windowMs: WINDOW_MS });
+const guestLimiter = new LoginLimiter({ perKey: 10, perIp: 30, windowMs: WINDOW_MS });
 
 // Use Express's resolved req.ip. With `trust proxy=1` (server/index.ts), this is
 // the client address as seen by the single trusted proxy hop — unlike the raw
@@ -30,32 +32,15 @@ function clientIp(req: Request): string {
   return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
-// NOTE: in-memory limiter — per-instance under Replit autoscale. Acceptable for
-// brute-force slowdown; a shared store would be needed for hard guarantees.
-function checkLoginRateLimit(req: Request): boolean {
-  const ip = clientIp(req);
-  const now = Date.now();
-  const entry = loginAttempts.get(ip);
-  if (!entry || now > entry.resetAt) {
-    loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_RATE_WINDOW_MS });
-    return true;
-  }
-  if (entry.count >= LOGIN_RATE_LIMIT) return false;
-  entry.count++;
-  return true;
-}
+// Fields a member may change on their own profile. Everything else is either
+// leadership-only (below) or has its own endpoint (password, featured badges).
+const SELF_FIELDS = ["name", "username", "departments"] as const;
+const PRIVILEGED_FIELDS = [...SELF_FIELDS, "roles", "muted", "archived", "password", "fundraisingGoalCents", "hourRequirementOverrides"] as const;
 
-function checkGuestRateLimit(req: Request): boolean {
-  const ip = clientIp(req);
-  const now = Date.now();
-  const entry = guestLoginAttempts.get(ip);
-  if (!entry || now > entry.resetAt) {
-    guestLoginAttempts.set(ip, { count: 1, resetAt: now + GUEST_RATE_WINDOW_MS });
-    return true;
-  }
-  if (entry.count >= GUEST_RATE_LIMIT) return false;
-  entry.count++;
-  return true;
+function pick(body: any, fields: readonly string[]): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const f of fields) if (body && body[f] !== undefined) out[f] = body[f];
+  return out;
 }
 
 router.get("/users", async (req, res) => {
@@ -82,11 +67,15 @@ router.post("/users", requireRoles(...COACH_CAPTAIN), async (req, res) => {
     if (existingUser) {
       return res.status(400).json({ error: "Username already taken" });
     }
+    const roles: string[] = Array.isArray(req.body.roles) ? req.body.roles.map(String) : [];
+    const ceiling = roleCeilingViolation({ actorRoles: req.userRoles || [], targetRoles: [], nextRoles: roles });
+    if (ceiling) return res.status(403).json({ error: ceiling });
     const userData = {
-      ...req.body,
+      ...pick(req.body, ["name", "departments", "fundraisingGoalCents", "hourRequirementOverrides"]),
+      roles,
       username: normalizedUsername,
       password: await hashPassword(String(rawPassword)),
-    };
+    } as any;
     const user = await storage.createUser(userData);
     res.status(201).json(sanitizeUser(user));
   } catch (error) {
@@ -105,25 +94,26 @@ router.put("/users/:id", async (req, res) => {
     if (!isSelf && !isPrivileged) {
       return res.status(403).json({ error: "You can only edit your own profile" });
     }
-    const updateData = { ...req.body };
-    // Only privileged users (Coach/Captain) may change roles, mute state,
-    // archived state, or set a password directly. Self-service password changes
-    // must go through POST /users/:id/change-password, which verifies the
-    // current password; stripping it here also blocks an archived user from
-    // reactivating their own account via this endpoint.
-    if (!isPrivileged) {
-      delete updateData.roles;
-      delete updateData.muted;
-      delete updateData.archived;
-      delete updateData.password;
-      // Requirement goals are set by coaches; a student lowering their own
-      // hour or fundraising goal would fake their eligibility.
-      delete updateData.fundraisingGoalCents;
-      delete updateData.hourRequirementOverrides;
+    // Allowlist, not denylist: a column added later is not writable here by
+    // default. Non-privileged callers get SELF_FIELDS only — that also blocks
+    // an archived user reactivating themselves, a student lowering their own
+    // hour/fundraising goal, and a direct password set (self-service password
+    // changes go through /users/:id/change-password, which checks the current one).
+    const updateData: Record<string, any> = pick(req.body, isPrivileged ? PRIVILEGED_FIELDS : SELF_FIELDS);
+    if ((isPrivileged && !isSelf) || updateData.roles !== undefined || updateData.password !== undefined || updateData.archived !== undefined || updateData.muted !== undefined) {
+      const target = await storage.getUser(id);
+      if (!target) return res.status(404).json({ error: "User not found" });
+      const targetRoles = (target.roles as string[]) || [];
+      const ceiling = roleCeilingViolation({
+        actorRoles: req.userRoles || [],
+        targetRoles,
+        nextRoles: updateData.roles,
+        sensitive: (updateData.password !== undefined)
+          || (updateData.archived !== undefined && !!updateData.archived !== !!target.archived)
+          || (updateData.muted !== undefined && !!updateData.muted !== !!target.muted),
+      });
+      if (ceiling) return res.status(403).json({ error: ceiling });
     }
-    // Featured badges go through PUT /users/:id/featured-badges, which checks
-    // the ids actually belong to this user.
-    delete updateData.featuredBadgeIds;
     if (updateData.username) {
       updateData.username = updateData.username.toLowerCase().trim();
       const existingUser = await storage.getUserByUsername(updateData.username);
@@ -138,6 +128,8 @@ router.put("/users/:id", async (req, res) => {
         return res.status(400).json({ error: "Password must be at least 8 characters" });
       }
       updateData.password = await hashPassword(String(updateData.password));
+      // An admin reset ends every session the member had open.
+      updateData.tokenVersion = sql`${users.tokenVersion} + 1`;
     }
     // Nothing left to change after authorization stripping — return current state.
     if (Object.keys(updateData).length === 0) {
@@ -162,6 +154,9 @@ router.patch("/users/:id/archive", requireRoles(...COACH_CAPTAIN), async (req, r
     if (req.userId === id) return res.status(400).json({ error: "You cannot archive your own account" });
     const { archived } = req.body;
     const before = await storage.getUser(id);
+    if (!before) return res.status(404).json({ error: "User not found" });
+    const ceiling = roleCeilingViolation({ actorRoles: req.userRoles || [], targetRoles: (before.roles as string[]) || [], sensitive: true });
+    if (ceiling) return res.status(403).json({ error: ceiling });
     const user = await storage.updateUser(id, { archived: !!archived });
     if (!user) return res.status(404).json({ error: "User not found" });
     // Only on the transition into archived — re-archiving must not re-comment.
@@ -179,6 +174,11 @@ router.patch("/users/:id/archive", requireRoles(...COACH_CAPTAIN), async (req, r
 router.delete("/users/:id", requireRoles(...COACH_CAPTAIN), async (req, res) => {
   try {
     const id = parseInt(req.params.id);
+    if (req.userId === id) return res.status(400).json({ error: "You cannot delete your own account" });
+    const target = await storage.getUser(id);
+    if (!target) return res.status(404).json({ error: "User not found" });
+    const ceiling = roleCeilingViolation({ actorRoles: req.userRoles || [], targetRoles: (target.roles as string[]) || [], sensitive: true });
+    if (ceiling) return res.status(403).json({ error: ceiling });
     // Deleting someone who has posted on tasks turns their comments into
     // "Unknown". Archiving hides them everywhere but keeps their name.
     if (await storage.userHasAuthoredTaskEntries(id)) {
@@ -194,34 +194,36 @@ router.delete("/users/:id", requireRoles(...COACH_CAPTAIN), async (req, res) => 
 
 router.post("/login", async (req, res) => {
   try {
-    if (!checkLoginRateLimit(req)) {
-      return res.status(429).json({ error: "Too many attempts. Please wait 15 minutes and try again." });
-    }
     const { username, password } = req.body;
     if (!username || !password) {
       return res.status(400).json({ error: "Username and password are required" });
     }
+    const ip = clientIp(req);
     const normalizedUsername = String(username).toLowerCase().trim();
+    if (!loginLimiter.allowed(ip, normalizedUsername)) {
+      return res.status(429).json({ error: "Too many failed attempts. Please wait 15 minutes and try again." });
+    }
     const user = await storage.getUserByUsername(normalizedUsername);
     const { ok, needsRehash } = await verifyPassword(String(password), user?.password);
-    if (user && ok) {
-      if ((user as any).archived) {
-        return res.status(403).json({ error: "This account has been deactivated. Please contact your coach." });
-      }
-      // Lazy migration: upgrade legacy plaintext rows to a hash on first login.
-      if (needsRehash) {
-        try {
-          await storage.updateUser(user.id, { password: await hashPassword(String(password)) });
-        } catch (e) {
-          console.warn("Password rehash on login failed:", e);
-        }
-      }
-      const token = signSession({ kind: "member", userId: user.id, roles: (user.roles as string[]) || [] });
-      res.cookie(SESSION_COOKIE, token, sessionCookieOptions());
-      res.json(sanitizeUser(user));
-    } else {
-      res.status(401).json({ error: "Invalid credentials" });
+    if (!user || !ok) {
+      loginLimiter.recordFailure(ip, normalizedUsername);
+      return res.status(401).json({ error: "Invalid credentials" });
     }
+    loginLimiter.recordSuccess(ip, normalizedUsername);
+    if (user.archived) {
+      return res.status(403).json({ error: "This account has been deactivated. Please contact your coach." });
+    }
+    // Lazy migration: upgrade legacy plaintext rows to a hash on first login.
+    if (needsRehash) {
+      try {
+        await storage.updateUser(user.id, { password: await hashPassword(String(password)) });
+      } catch (e) {
+        console.warn("Password rehash on login failed:", e);
+      }
+    }
+    const token = signSession({ kind: "member", userId: user.id, roles: (user.roles as string[]) || [], tv: user.tokenVersion ?? 0 });
+    res.cookie(SESSION_COOKIE, token, sessionCookieOptions());
+    res.json(sanitizeUser(user));
   } catch (error) {
     console.error("Error logging in:", error);
     res.status(500).json({ error: "Failed to log in" });
@@ -229,16 +231,21 @@ router.post("/login", async (req, res) => {
 });
 
 router.post("/guest-login", async (req, res) => {
-  if (!checkGuestRateLimit(req)) {
-    return res.status(429).json({ error: "Too many attempts. Please wait 15 minutes and try again." });
-  }
   try {
     const { pin } = req.body;
     if (!pin) return res.status(400).json({ error: "PIN is required" });
+    const ip = clientIp(req);
+    if (!guestLimiter.allowed(ip, "pin")) {
+      return res.status(429).json({ error: "Too many attempts. Please wait 15 minutes and try again." });
+    }
     const token = await storage.getGuestTokenByPin(String(pin).trim());
-    if (!token) return res.status(404).json({ error: "Invalid or expired PIN" });
-    const session = signSession({ kind: "guest", eventId: token.eventId });
-    res.cookie(SESSION_COOKIE, session, sessionCookieOptions());
+    if (!token) {
+      guestLimiter.recordFailure(ip, "pin");
+      return res.status(404).json({ error: "Invalid or expired PIN" });
+    }
+    guestLimiter.recordSuccess(ip, "pin");
+    const session = signSession({ kind: "guest", eventId: token.eventId, gid: token.id });
+    res.cookie(SESSION_COOKIE, session, { ...sessionCookieOptions(), maxAge: GUEST_COOKIE_MAX_AGE_MS });
     res.json({ eventId: token.eventId, eventName: token.eventName, pin: token.pin, label: token.label });
   } catch (error) {
     console.error("Error with guest login:", error);
@@ -287,7 +294,15 @@ router.post("/users/:id/change-password", async (req, res) => {
     if (!newPassword || String(newPassword).length < 8) {
       return res.status(400).json({ error: "New password must be at least 8 characters" });
     }
-    await storage.updateUser(id, { password: await hashPassword(String(newPassword)) });
+    // Bump the token version so every other signed-in device is logged out,
+    // then re-issue this device's cookie at the new version.
+    const updated = await storage.updateUser(id, {
+      password: await hashPassword(String(newPassword)),
+      tokenVersion: sql`${users.tokenVersion} + 1`,
+    } as any);
+    if (updated) {
+      res.cookie(SESSION_COOKIE, signSession({ kind: "member", userId: id, roles: (updated.roles as string[]) || [], tv: updated.tokenVersion }), sessionCookieOptions());
+    }
     res.json({ success: true });
   } catch (error) {
     console.error("Error changing password:", error);

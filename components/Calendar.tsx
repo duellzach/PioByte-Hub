@@ -1,3 +1,8 @@
+import { Skeleton } from './ui/Skeleton';
+import { errorMessage } from '../utils/errors';
+import { toast, confirmDialog } from './ui/feedback';
+import Modal from './ui/Modal';
+import { useDirty, useGuardedClose } from './ui/unsaved';
 import React, { useState, useMemo, useEffect, useCallback, useRef, useLayoutEffect } from 'react';
 import { ChevronLeft, ChevronRight, CalendarDays, Trophy, Users, Plus, X, Pencil, Trash2, Loader2, RefreshCw, Download, RotateCcw, CheckSquare, Square, AlertTriangle, Archive, ArchiveRestore, Lock, Rss, Copy, Check, MessageSquare } from 'lucide-react';
 import { api } from '../services/api';
@@ -192,6 +197,10 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
   const [toaError, setToaError] = useState('');
 
   const [subscribeModal, setSubscribeModal] = useState(false);
+  // An invite-only event's invitees load after the form opens; the
+  // unsaved-edit baseline is taken once they're in.
+  const [inviteesLoading, setInviteesLoading] = useState(false);
+  const closeEventForm = useGuardedClose(useDirty(form, showModal && !inviteesLoading), () => setShowModal(false));
   const [feedUrls, setFeedUrls] = useState<{ url: string; webcalUrl: string } | null>(null);
   const [feedLoading, setFeedLoading] = useState(false);
   const [feedRegenerating, setFeedRegenerating] = useState(false);
@@ -297,7 +306,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
       setChipPopover(prev => prev ? { ...prev, event: { ...prev.event, comments: updated.comments } as any } : prev);
       fetchEvents();
     } catch (err: any) {
-      setCommentError(err?.message || 'Failed to post comment');
+      setCommentError(errorMessage(err, 'Failed to post comment'));
     } finally { setCommentBusy(false); }
   };
 
@@ -308,7 +317,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
       setChipPopover(prev => prev ? { ...prev, event: { ...prev.event, comments: updated.comments } as any } : prev);
       fetchEvents();
     } catch (err: any) {
-      setCommentError(err?.message || 'Failed to delete comment');
+      setCommentError(errorMessage(err, 'Failed to delete comment'));
     }
   };
 
@@ -446,9 +455,11 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
     setError('');
     setShowModal(true);
     if (ev.inviteOnly) {
+      setInviteesLoading(true);
       api.events.roster(ev.id)
         .then((rows: any[]) => setForm(f => ({ ...f, invitees: rows.map(r => r.userId) })))
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => setInviteesLoading(false));
     }
   };
 
@@ -494,14 +505,14 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
       await fetchEvents();
       setShowModal(false);
     } catch (e: any) {
-      setError(e.message || 'Failed to save event');
+      setError(errorMessage(e, 'Failed to save event'));
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async (ev: CalendarEvent) => {
-    if (!confirm(`Delete "${ev.title}"?`)) return;
+    if (!(await confirmDialog({ title: `Delete "${ev.title}"?`, confirmLabel: 'Delete', danger: true }))) return;
     try {
       await api.calendar.delete(ev.id, parseInt(currentUser.id));
       await fetchEvents();
@@ -525,7 +536,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
   };
 
   const handleDeleteAllOccurrences = async (ev: CalendarEvent) => {
-    if (!confirm(`Delete all occurrences of "${ev.title}"?`)) return;
+    if (!(await confirmDialog({ title: `Delete all occurrences of "${ev.title}"?`, confirmLabel: 'Delete all', danger: true }))) return;
     try {
       await api.calendar.delete(ev.id, parseInt(currentUser.id));
       await fetchEvents();
@@ -583,7 +594,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
   };
 
   const regenerateFeed = async () => {
-    if (!confirm('This invalidates your current calendar link — anything already subscribed to it will stop updating. Continue?')) return;
+    if (!(await confirmDialog({ title: 'Make a new calendar link?', message: 'Your current link stops working, so anything already subscribed to it will stop updating.', confirmLabel: 'Make new link', danger: true }))) return;
     setFeedRegenerating(true);
     try {
       const data = await api.calendar.regenerateFeedToken();
@@ -615,7 +626,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
       setTbaEvents(data);
       setTbaSelected(new Set(data.map((e: any) => e.key)));
     } catch (e: any) {
-      setTbaError(e.message || 'Failed to fetch TBA events');
+      setTbaError(errorMessage(e, 'Failed to fetch TBA events'));
     } finally {
       setTbaLoading(false);
     }
@@ -629,9 +640,9 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
       const result = await api.calendar.tbaImport(parseInt(currentUser.id), toImport);
       await fetchEvents();
       setTbaModal(false);
-      alert(`Imported ${result.created} event(s). ${result.skipped > 0 ? `${result.skipped} duplicate(s) skipped.` : ''}`);
+      toast.success(`Imported ${result.created} event(s). ${result.skipped > 0 ? `${result.skipped} duplicate(s) skipped.` : ''}`.trim());
     } catch (e: any) {
-      setTbaError(e.message || 'Failed to import events');
+      setTbaError(errorMessage(e, 'Failed to import events'));
     } finally {
       setTbaImporting(false);
     }
@@ -648,7 +659,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
       setToaEvents(data);
       setToaSelected(new Set(data.map((e: any) => e.key)));
     } catch (e: any) {
-      setToaError(e.message || 'Failed to fetch TOA events');
+      setToaError(errorMessage(e, 'Failed to fetch TOA events'));
     } finally {
       setToaLoading(false);
     }
@@ -662,9 +673,9 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
       const result = await api.calendar.toaImport(parseInt(currentUser.id), toImport);
       await fetchEvents();
       setToaModal(false);
-      alert(`Imported ${result.created} event(s). ${result.skipped > 0 ? `${result.skipped} duplicate(s) skipped.` : ''}`);
+      toast.success(`Imported ${result.created} event(s). ${result.skipped > 0 ? `${result.skipped} duplicate(s) skipped.` : ''}`.trim());
     } catch (e: any) {
-      setToaError(e.message || 'Failed to import events');
+      setToaError(errorMessage(e, 'Failed to import events'));
     } finally {
       setToaImporting(false);
     }
@@ -748,8 +759,15 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-20">
-          <Loader2 size={32} className="animate-spin text-slate-400" />
+        <div role="status" aria-busy="true" className="flex flex-col lg:flex-row gap-4">
+          <span className="sr-only">Loading calendar…</span>
+          <div className="flex-1 grid grid-cols-7 gap-1.5">
+            {Array.from({ length: 35 }, (_, i) => <Skeleton key={i} className="h-16 md:h-20 rounded-xl" />)}
+          </div>
+          <div className="lg:w-80 space-y-3">
+            <Skeleton className="h-6 w-40" />
+            {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-16 rounded-2xl" />)}
+          </div>
         </div>
       ) : view === 'month' ? (
         <div className="flex flex-col lg:flex-row gap-4">
@@ -1263,7 +1281,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
       })()}
 
       {showModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[300] p-4 animate-in fade-in duration-200">
+        <Modal onClose={closeEventForm} z={300} label={editingEvent ? 'Edit event' : 'New event'}>
           <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-lg shadow-2xl border-t-4 border-teamColor max-h-[90vh] flex flex-col">
             <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-700">
               <div>
@@ -1275,7 +1293,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
                   {editingEvent ? 'Update calendar event' : 'Add to season calendar'}
                 </p>
               </div>
-              <button onClick={() => setShowModal(false)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
+              <button onClick={closeEventForm} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
                 <X size={16} />
               </button>
             </div>
@@ -1577,11 +1595,11 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {subscribeModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[300] p-4 animate-in fade-in duration-200">
+        <Modal onClose={() => setSubscribeModal(false)} z={300} label="Subscribe to calendar">
           <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-lg shadow-2xl border-t-4 border-teamColor">
             <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-700">
               <div>
@@ -1592,7 +1610,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
                   Sync with Google, Apple, or Outlook Calendar
                 </p>
               </div>
-              <button onClick={() => setSubscribeModal(false)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
+              <button onClick={() => setSubscribeModal(false)} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
                 <X size={16} />
               </button>
             </div>
@@ -1651,11 +1669,11 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
               )}
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {tbaModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[300] p-4 animate-in fade-in duration-200">
+        <Modal onClose={() => { if (!tbaImporting) setTbaModal(false); }} z={300} label="Import from The Blue Alliance">
           <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-lg shadow-2xl border-t-4 border-blue-600 max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-700">
               <div>
@@ -1666,7 +1684,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
                   Team {settings.teamNumber} · {today.getFullYear()} Season Events
                 </p>
               </div>
-              <button onClick={() => setTbaModal(false)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
+              <button onClick={() => setTbaModal(false)} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
                 <X size={16} />
               </button>
             </div>
@@ -1730,11 +1748,11 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
               </div>
             )}
           </div>
-        </div>
+        </Modal>
       )}
 
       {toaModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[300] p-4 animate-in fade-in duration-200">
+        <Modal onClose={() => { if (!toaImporting) setToaModal(false); }} z={300} label="Import from The Orange Alliance">
           <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-lg shadow-2xl border-t-4 border-orange-500 max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-700">
               <div>
@@ -1745,7 +1763,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
                   FTC Team {settings.teamNumber} · Current Season Events
                 </p>
               </div>
-              <button onClick={() => setToaModal(false)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
+              <button onClick={() => setToaModal(false)} aria-label="Close" className="p-2 bg-slate-100 dark:bg-slate-700 rounded-xl hover:text-red-600 transition-colors">
                 <X size={16} />
               </button>
             </div>
@@ -1809,7 +1827,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
               </div>
             )}
           </div>
-        </div>
+        </Modal>
       )}
 
       {rosterEvent && (

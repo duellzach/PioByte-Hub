@@ -1,3 +1,4 @@
+import { errorMessage } from '../utils/errors';
 import React, { useState, useEffect, useMemo } from 'react';
 import { Loader2, Check, AlertTriangle } from 'lucide-react';
 import { api } from '../services/api';
@@ -78,7 +79,7 @@ const TrainerScopeSettings: React.FC<TrainerScopeSettingsProps> = ({ users }) =>
       await loadAll();
       setTimeout(() => setSaved(false), 2500);
     } catch (e: any) {
-      setError(e.message || 'Failed to save training scopes.');
+      setError(errorMessage(e, 'Failed to save training scopes.'));
     } finally {
       setSaving(false);
     }

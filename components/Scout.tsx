@@ -1,3 +1,8 @@
+import { SkeletonCards, SkeletonList } from './ui/Skeleton';
+import { toast, confirmDialog } from './ui/feedback';
+import { errorMessage } from '../utils/errors';
+import Modal from './ui/Modal';
+import { useDirty, useGuardedClose } from './ui/unsaved';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { compressImage } from '../utils/image';
 import { useLocation } from 'react-router-dom';
@@ -180,6 +185,14 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
   const [showAssignmentForm, setShowAssignmentForm] = useState(false);
   const [editingAssignment, setEditingAssignment] = useState<any | null>(null);
   const [assignmentForm, setAssignmentForm] = useState({ userId: 0, fromMatch: 1, toMatch: 10, role: 'Scout - Stands', notes: '' });
+  const closeAssignmentForm = useGuardedClose(
+    useDirty(assignmentForm, showAssignmentForm),
+    () => { setShowAssignmentForm(false); setEditingAssignment(null); },
+  );
+  const closeEventSettings = useGuardedClose(
+    useDirty(eventSettingsForm, showEventSettings),
+    () => { setShowEventSettings(false); setEventSettingsSaveError(null); },
+  );
   const [showAssignmentList, setShowAssignmentList] = useState(false);
   const [matchExceptionsSet, setMatchExceptionsSet] = useState<Set<string>>(new Set());
   const [cellPopover, setCellPopover] = useState<{ userId: number; matchNum: number; assign: any } | null>(null);
@@ -246,7 +259,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
         setNexusError('EVENT_ENDED');
         return 'inactive';
       }
-      setNexusError(err?.message || 'Failed to load Nexus data');
+      setNexusError(errorMessage(err, 'Failed to load Nexus data'));
       setNexusData(null);
       return 'error';
     } finally {
@@ -270,7 +283,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
         setPitMapData(null);
         setPitMapError('NOT_CONFIGURED');
       } else {
-        setPitMapError(err?.message || 'Failed to load pit map');
+        setPitMapError(errorMessage(err, 'Failed to load pit map'));
         setPitMapData(null);
       }
     } finally {
@@ -421,7 +434,10 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
         setTimeout(() => setSyncMessage(null), 4000);
         if (activeEvent) fetchEventData(activeEvent.id);
       }
-    } catch {}
+    } catch (e) {
+      // The queue is kept, so nothing is lost; it tries again next time.
+      toast.error(errorMessage(e, "Couldn't sync offline match reports. They're saved on this device and will retry."));
+    }
   };
 
   const isCoachOrCaptain = currentUser?.roles?.some((r: string) =>
@@ -638,14 +654,14 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
     try {
       const teams = await api.toa.getEventTeams(activeEvent.toaEventKey);
       if (!teams || teams.length === 0) {
-        alert('No teams found for this event on The Orange Alliance.');
+        toast.info('No teams found for this event on The Orange Alliance.');
         setTbaImporting(false);
         return;
       }
       const existingNumbers = new Set(pitScouts.map((ps: any) => ps.teamNumber));
       const newTeams = teams.filter((t: any) => !existingNumbers.has(t.team_number));
       if (newTeams.length === 0) {
-        alert(`All ${teams.length} teams from this event are already in your scouting list.`);
+        toast.info(`All ${teams.length} teams from this event are already in your scouting list.`);
         setTbaImporting(false);
         return;
       }
@@ -679,11 +695,11 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
       if (existingNumbers.size > 0) msg += ` (${existingNumbers.size} already existed)`;
       if (failed > 0) msg += ` (${failed} failed to import)`;
       msg += ' You can now edit their robot details.';
-      alert(msg);
+      (failed > 0 ? toast.error : toast.success)(msg);
       fetchEventData(activeEvent.id);
     } catch (err) {
       console.error('TOA team import failed:', err);
-      alert('Failed to import teams from The Orange Alliance. Check the event key and try again.');
+      toast.error("Couldn't import teams from The Orange Alliance. Check the event key and try again.");
     }
     setTbaImporting(false);
   };
@@ -694,14 +710,14 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
     try {
       const teams = await api.tba.getEventTeams(activeEvent.tbaEventKey);
       if (!teams || teams.length === 0) {
-        alert('No teams found for this event on The Blue Alliance.');
+        toast.info('No teams found for this event on The Blue Alliance.');
         setTbaImporting(false);
         return;
       }
       const existingNumbers = new Set(pitScouts.map((ps: any) => ps.teamNumber));
       const newTeams = teams.filter((t: any) => !existingNumbers.has(t.team_number));
       if (newTeams.length === 0) {
-        alert(`All ${teams.length} teams from this event are already in your scouting list.`);
+        toast.info(`All ${teams.length} teams from this event are already in your scouting list.`);
         setTbaImporting(false);
         return;
       }
@@ -735,11 +751,11 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
       if (existingNumbers.size > 0) msg += ` (${existingNumbers.size} already existed)`;
       if (failed > 0) msg += ` (${failed} failed to import)`;
       msg += ' You can now edit their robot details.';
-      alert(msg);
+      (failed > 0 ? toast.error : toast.success)(msg);
       fetchEventData(activeEvent.id);
     } catch (err) {
       console.error('TBA team import failed:', err);
-      alert('Failed to import teams from The Blue Alliance. Check the event key and try again.');
+      toast.error("Couldn't import teams from The Blue Alliance. Check the event key and try again.");
     }
     setTbaImporting(false);
   };
@@ -834,7 +850,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
       if (merged.nexusEventKey) fetchNexusData(merged.nexusEventKey);
     } catch (err: any) {
       console.error('Failed to update event settings:', err);
-      setEventSettingsSaveError(err?.message || 'Failed to save settings. Please try again.');
+      setEventSettingsSaveError(errorMessage(err, 'Failed to save settings. Please try again.'));
     }
   };
 
@@ -860,7 +876,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
       setNexusTestMsg('Connected successfully!');
       showNexusToast('ok', `Nexus connected for event "${key}"`);
     } catch (err: any) {
-      const msg = err?.message || 'Connection failed';
+      const msg = errorMessage(err, 'Connection failed');
       setNexusTestStatus('error');
       setNexusTestMsg(msg);
       showNexusToast('error', `Nexus error: ${msg}`);
@@ -868,7 +884,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
   };
 
   const handleDeleteEvent = async (id: number) => {
-    if (!confirm('Delete this event and all its scouting data?')) return;
+    if (!(await confirmDialog({ title: 'Delete this event?', message: 'All its scouting data will be deleted too.', confirmLabel: 'Delete', danger: true }))) return;
     try {
       await api.scout.deleteEvent(id);
       fetchEvents();
@@ -901,7 +917,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
 
   const handleDeletePitScout = async (id: number) => {
     if (isGuest) return;
-    if (!confirm('Delete this robot scouting data?')) return;
+    if (!(await confirmDialog({ title: "Delete this robot's scouting data?", confirmLabel: 'Delete', danger: true }))) return;
     try {
       await api.scout.deletePitScout(id);
       setSelectedRobot(null);
@@ -957,7 +973,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
   };
 
   const handleDeleteMatchScout = async (id: number) => {
-    if (!confirm('Delete this match record?')) return;
+    if (!(await confirmDialog({ title: 'Delete this match record?', confirmLabel: 'Delete', danger: true }))) return;
     try {
       await api.scout.deleteMatchScout(id);
       if (activeEvent) fetchEventData(activeEvent.id);
@@ -1296,7 +1312,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
         } catch (err: any) {
           console.error('Scanner error:', err);
           if (err?.toString?.().includes('NotAllowedError') || err?.toString?.().includes('NotFoundError')) {
-            alert('Camera access denied or no camera found. Please allow camera permissions and try again.');
+            toast.error('Camera access was denied or no camera was found. Allow camera permission and try again.');
           }
           setScanning(false);
         }
@@ -1519,7 +1535,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
       await fetchEventData(activeEvent.id);
     } catch (err) {
       console.error('Merge failed:', err);
-      alert('Merge failed — check the console for details.');
+      toast.error(errorMessage(err, 'Merge failed. Please try again.'));
     }
   };
 
@@ -1734,7 +1750,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
         </div>
 
         {loading ? (
-          <div className="py-20 text-center text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest text-sm">Loading...</div>
+          <SkeletonCards label="Loading scouting data" />
         ) : activeTab === 'robots' ? (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row gap-3">
@@ -2669,7 +2685,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
             )}
 
             {assignmentsLoading ? (
-              <div className="py-12 text-center text-slate-400 font-bold uppercase tracking-widest text-sm">Loading...</div>
+              <SkeletonList rows={4} label="Loading assignments" />
             ) : (
               <>
                 {(() => {
@@ -2958,7 +2974,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
                                 ><Settings size={14} className="text-slate-500" /></button>
                                 <button
                                   onClick={async () => {
-                                    if (!confirm('Delete this assignment?')) return;
+                                    if (!(await confirmDialog({ title: 'Delete this assignment?', confirmLabel: 'Delete', danger: true }))) return;
                                     try {
                                       await api.competitionAssignments.delete(activeEvent.id, a.id, parseInt(currentUser.id));
                                       fetchAssignments(activeEvent.id);
@@ -2978,7 +2994,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
             )}
 
             {cellPopover && (
-              <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[115] flex items-center justify-center p-4" onClick={() => setCellPopover(null)}>
+              <Modal onClose={() => setCellPopover(null)} z={115} label="Scouting assignment">
                 <div className="bg-white dark:bg-slate-800 rounded-2xl border-2 border-slate-100 dark:border-slate-700 shadow-2xl p-5 w-72" onClick={e => e.stopPropagation()}>
                   <div className="flex justify-between items-center mb-4">
                     <span className="text-sm font-black text-slate-900 dark:text-white">
@@ -2988,7 +3004,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
                         return u ? <span className="text-slate-400 font-bold"> · {u.name || u.username}</span> : null;
                       })()}
                     </span>
-                    <button onClick={() => setCellPopover(null)} className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700"><X size={14} className="text-slate-400" /></button>
+                    <button onClick={() => setCellPopover(null)} aria-label="Close" className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700"><X size={14} className="text-slate-400" /></button>
                   </div>
                   <div className="space-y-2">
                     {matchExceptionsSet.has(`${cellPopover.userId}_${cellPopover.matchNum}`) ? (
@@ -3069,15 +3085,15 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
                     </div>
                   </div>
                 </div>
-              </div>
+              </Modal>
             )}
 
             {showAssignmentForm && (
-              <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[110] flex items-center justify-center p-4 animate-in fade-in duration-300">
+              <Modal onClose={closeAssignmentForm} z={110} label={editingAssignment ? 'Edit assignment' : 'New assignment'}>
                 <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[40px] w-full max-w-md max-h-[90vh] overflow-auto p-6 md:p-10 shadow-2xl border-t-8 border-teamColor">
                   <div className="flex justify-between items-start mb-6">
                     <h2 className="text-xl font-black text-slate-900 dark:text-white uppercase tracking-tighter">{editingAssignment ? 'Edit Assignment' : 'Add Assignment'}</h2>
-                    <button onClick={() => { setShowAssignmentForm(false); setEditingAssignment(null); }} className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700"><X size={18} className="text-slate-500" /></button>
+                    <button onClick={closeAssignmentForm} aria-label="Close" className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700"><X size={18} className="text-slate-500" /></button>
                   </div>
                   <div className="space-y-5">
                     <div className="space-y-2">
@@ -3144,7 +3160,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
                     >{editingAssignment ? 'Update Assignment' : 'Create Assignment'}</button>
                   </div>
                 </div>
-              </div>
+              </Modal>
             )}
           </div>
         ) : activeTab === 'map' ? (
@@ -3251,14 +3267,14 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
         )}
 
         {showEventSettings && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[110] flex items-center justify-center p-4 animate-in fade-in duration-300">
+          <Modal onClose={closeEventSettings} z={110} label="Event settings">
             <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[40px] w-full max-w-xl p-6 md:p-10 shadow-2xl border-t-8 border-violet-600">
               <div className="flex justify-between items-start mb-6 md:mb-8">
                 <div>
                   <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white tracking-tighter uppercase">Event Settings</h2>
                   <p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest mt-1">{activeEvent?.name}</p>
                 </div>
-                <button onClick={() => { setShowEventSettings(false); setEventSettingsSaveError(null); }} className="p-2 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 rounded-xl transition-all">
+                <button onClick={closeEventSettings} aria-label="Close" className="p-2 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-red-600 rounded-xl transition-all">
                   <X size={20} />
                 </button>
               </div>
@@ -3329,11 +3345,11 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
                 </button>
               </div>
             </div>
-          </div>
+          </Modal>
         )}
 
         {geminiModal.open && (
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[200] flex items-end sm:items-center justify-center p-4">
+          <Modal onClose={() => setGeminiModal({ open: false, text: '', matchLabel: '' })} z={200} sheet label="Gemini report">
             <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
               <div className="flex items-center justify-between p-6 border-b border-slate-100 dark:border-slate-700">
                 <div className="flex items-center gap-3">
@@ -3387,7 +3403,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
                 </div>
               </div>
             </div>
-          </div>
+          </Modal>
         )}
 
       </div>

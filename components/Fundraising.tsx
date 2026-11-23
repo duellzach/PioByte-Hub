@@ -1,3 +1,5 @@
+import { SkeletonList } from './ui/Skeleton';
+import { errorMessage } from '../utils/errors';
 import React, { useEffect, useState } from 'react';
 import { DollarSign, Plus, Check, Trash2, Clock, Loader2 } from 'lucide-react';
 import { api } from '../services/api';
@@ -57,7 +59,7 @@ const Fundraising: React.FC<FundraisingProps> = ({ currentUser, users }) => {
       setForm({ ...form, amount: '', description: '' });
       await load();
     } catch (e: any) {
-      setError(e?.message || 'Could not add contribution.');
+      setError(errorMessage(e, 'Could not add contribution.'));
     } finally { setSaving(false); }
   };
 
@@ -118,7 +120,7 @@ const Fundraising: React.FC<FundraisingProps> = ({ currentUser, users }) => {
       <div className="bg-white dark:bg-slate-800 rounded-3xl border-2 border-slate-100 dark:border-slate-700 p-8">
         <h2 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-tight mb-4">{isLeadership ? 'Team Ledger' : 'My Contributions'}</h2>
         {loading ? (
-          <div className="flex justify-center py-8 text-slate-400"><Loader2 className="animate-spin" size={22} /></div>
+          <SkeletonList rows={3} label="Loading contributions" />
         ) : entries.length === 0 ? (
           <p className="text-center text-xs text-slate-400 font-bold uppercase tracking-widest py-6">No contributions yet</p>
         ) : (

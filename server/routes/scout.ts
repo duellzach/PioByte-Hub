@@ -1,3 +1,4 @@
+import { randomInt } from "crypto";
 import { Router } from "express";
 import { storage } from "../storage";
 import { tbaFetch, TBA_KEY, nexusFetch, toaFetch, TOA_KEY, hasNexusKey } from "../helpers";
@@ -13,6 +14,28 @@ const router = Router();
 // leadership-only.
 const SCOUT_MANAGERS = ["Coach", "Team Captain", "SCRUM Master"];
 const requireScoutManager = requireRoles(...SCOUT_MANAGERS);
+
+const isScoutManager = (req: any) => (req.userRoles || []).some((r: string) => SCOUT_MANAGERS.includes(r));
+
+/**
+ * Scouting rows: who filed it comes from the session, except a QR import may
+ * carry the original scout's id (another member's device) — accepted only if
+ * that id is a real, active member. Match-scout updates are limited to the
+ * row's own scout or a scout manager; no update can move a row to another
+ * event or re-attribute it.
+ */
+async function scoutAttribution(req: any): Promise<number> {
+  const claimed = parseInt(req.body?.scoutedBy);
+  if (Number.isFinite(claimed) && claimed !== req.userId) {
+    const u = await storage.getUser(claimed);
+    if (u && !u.archived) return claimed;
+  }
+  return req.userId!;
+}
+function scoutUpdateBody(body: any) {
+  const { id: _id, eventId: _e, scoutedBy: _s, createdAt: _c, ...rest } = body || {};
+  return rest;
+}
 
 /** Resolve the template a scout event uses for a kind (custom → built-in fallback). */
 async function resolveTemplateFields(event: any, kind: ScoutKind): Promise<TemplateField[]> {
@@ -84,7 +107,8 @@ router.get("/scout-events/:eventId/pit-scouts", async (req, res) => {
 router.post("/scout-events/:eventId/pit-scouts", async (req, res) => {
   try {
     const eventId = parseInt(req.params.eventId);
-    const scout = await storage.createPitScout({ ...req.body, eventId });
+    const { id: _id, ...body } = req.body || {};
+    const scout = await storage.createPitScout({ ...body, eventId, scoutedBy: await scoutAttribution(req) });
     res.status(201).json(scout);
   } catch (error) {
     console.error("Error creating pit scout:", error);
@@ -95,7 +119,9 @@ router.post("/scout-events/:eventId/pit-scouts", async (req, res) => {
 router.put("/pit-scouts/:id", async (req, res) => {
   try {
     const id = parseInt(req.params.id);
-    const scout = await storage.updatePitScout(id, req.body);
+    // A robot's pit profile is collaborative — anyone may fill it in — but an
+    // edit never re-attributes it or moves it to another event.
+    const scout = await storage.updatePitScout(id, scoutUpdateBody(req.body));
     if (!scout) return res.status(404).json({ error: "Pit scout not found" });
     res.json(scout);
   } catch (error) {
@@ -149,7 +175,8 @@ router.get("/scout-events/:eventId/match-scouts", async (req, res) => {
 router.post("/scout-events/:eventId/match-scouts", async (req, res) => {
   try {
     const eventId = parseInt(req.params.eventId);
-    const scout = await storage.createMatchScout({ ...req.body, eventId });
+    const { id: _id, ...body } = req.body || {};
+    const scout = await storage.createMatchScout({ ...body, eventId, scoutedBy: await scoutAttribution(req) });
     res.status(201).json(scout);
   } catch (error) {
     console.error("Error creating match scout:", error);
@@ -160,7 +187,12 @@ router.post("/scout-events/:eventId/match-scouts", async (req, res) => {
 router.put("/match-scouts/:id", async (req, res) => {
   try {
     const id = parseInt(req.params.id);
-    const scout = await storage.updateMatchScout(id, req.body);
+    const existing = await storage.getMatchScout(id);
+    if (!existing) return res.status(404).json({ error: "Match scout not found" });
+    if (existing.scoutedBy !== req.userId && !isScoutManager(req)) {
+      return res.status(403).json({ error: "You can only edit your own scouting" });
+    }
+    const scout = await storage.updateMatchScout(id, scoutUpdateBody(req.body));
     if (!scout) return res.status(404).json({ error: "Match scout not found" });
     res.json(scout);
   } catch (error) {
@@ -584,7 +616,7 @@ router.delete("/scout-events/:eventId/assignments/:id", requireScoutManager, asy
   try {
     const id = parseInt(req.params.id);
     const eventId = parseInt(req.params.eventId);
-    const actorId = parseInt(req.query.requesterId as string);
+    const actorId = req.userId!;
     if (!actorId) return res.status(400).json({ error: "requesterId query param is required" });
     const actor = await storage.getUser(actorId);
     const actorRoles: string[] = actor?.roles || [];
@@ -619,6 +651,9 @@ router.post("/events/:id/team-claims", async (req, res) => {
     if (!matchKey || !teamNumber || !userId || !userName) {
       return res.status(400).json({ error: "matchKey, teamNumber, userId, userName are required" });
     }
+    if (parseInt(userId) !== req.userId && !isScoutManager(req)) {
+      return res.status(403).json({ error: "You can only claim a team for yourself" });
+    }
     const claim = await storage.upsertTeamClaim({ eventId, matchKey, teamNumber: parseInt(teamNumber), userId: parseInt(userId), userName });
     res.status(201).json(claim);
   } catch (error) {
@@ -633,6 +668,9 @@ router.delete("/events/:id/team-claims", async (req, res) => {
     const { matchKey, teamNumber, userId } = req.body;
     if (!matchKey || !teamNumber || !userId) {
       return res.status(400).json({ error: "matchKey, teamNumber, userId are required" });
+    }
+    if (parseInt(userId) !== req.userId && !isScoutManager(req)) {
+      return res.status(403).json({ error: "You can only release your own claim" });
     }
     await storage.deleteTeamClaim(eventId, matchKey, parseInt(teamNumber), parseInt(userId));
     res.status(204).send();
@@ -708,7 +746,7 @@ async function requireTeamMember(userId: number | undefined, res: any): Promise<
 
 router.get("/events/:id/guest-pin", requireScoutManager, async (req, res) => {
   try {
-    const userId = parseInt(req.query.userId as string);
+    const userId = req.userId!;
     if (!(await requireTeamMember(userId, res))) return;
     const eventId = parseInt(req.params.id);
     const token = await storage.getActiveGuestToken(eventId);
@@ -727,7 +765,7 @@ router.post("/events/:id/guest-pin", requireScoutManager, async (req, res) => {
     let pin: string;
     let attempts = 0;
     do {
-      pin = String(Math.floor(100000 + Math.random() * 900000));
+      pin = String(randomInt(100000, 1000000));
       const collision = await storage.getGuestTokenByPin(pin);
       if (!collision) break;
       attempts++;
@@ -742,7 +780,7 @@ router.post("/events/:id/guest-pin", requireScoutManager, async (req, res) => {
 
 router.delete("/events/:id/guest-pin", requireScoutManager, async (req, res) => {
   try {
-    const userId = parseInt(req.query.userId as string);
+    const userId = req.userId!;
     if (!(await requireTeamMember(userId, res))) return;
     const eventId = parseInt(req.params.id);
     await storage.deactivateGuestToken(eventId);
@@ -755,7 +793,7 @@ router.delete("/events/:id/guest-pin", requireScoutManager, async (req, res) => 
 
 router.get("/scout/events/:id/guest-pin", requireScoutManager, async (req, res) => {
   try {
-    const userId = parseInt(req.query.userId as string);
+    const userId = req.userId!;
     if (!(await requireTeamMember(userId, res))) return;
     const eventId = parseInt(req.params.id);
     const token = await storage.getActiveGuestToken(eventId);
@@ -772,7 +810,7 @@ router.post("/scout/events/:id/guest-pin", requireScoutManager, async (req, res)
     let pin: string;
     let attempts = 0;
     do {
-      pin = String(Math.floor(100000 + Math.random() * 900000));
+      pin = String(randomInt(100000, 1000000));
       const collision = await storage.getGuestTokenByPin(pin);
       if (!collision) break;
       attempts++;
@@ -785,7 +823,7 @@ router.post("/scout/events/:id/guest-pin", requireScoutManager, async (req, res)
 });
 router.delete("/scout/events/:id/guest-pin", requireScoutManager, async (req, res) => {
   try {
-    const userId = parseInt(req.query.userId as string);
+    const userId = req.userId!;
     if (!(await requireTeamMember(userId, res))) return;
     const eventId = parseInt(req.params.id);
     await storage.deactivateGuestToken(eventId);

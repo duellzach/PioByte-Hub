@@ -35,6 +35,18 @@ export async function ensurePreTrafficSchema(): Promise<void> {
   } catch (e) {
     console.error("Calendar event audit table migration failed — calendar changes won't be logged until this is fixed:", e);
   }
+  // authenticate reads users.token_version on every request.
+  try {
+    await storage.ensureTokenVersionColumn();
+  } catch (e) {
+    console.error("users.token_version migration failed — every signed-in request will fail until this is fixed:", e);
+  }
+  // getGeneralTasks selects every column, so the new one must exist first.
+  try {
+    await storage.ensureGeneralTaskLeadershipColumn();
+  } catch (e) {
+    console.error("general_tasks.for_leadership migration failed — the task picker will error until this is fixed:", e);
+  }
   // Same reason: the Social page's routes query these tables unconditionally.
   try {
     await ensureSocialTables();
@@ -45,6 +57,16 @@ export async function ensurePreTrafficSchema(): Promise<void> {
 
 /** Everything else, in the order the boot chain has always used. */
 export async function runBootMigrations(): Promise<void> {
+  await runSchemaMigrations();
+  await runDataMigrations();
+}
+
+/**
+ * Additive schema (columns/tables, IF NOT EXISTS). Fast, and routes depend on
+ * these, so server/index.ts awaits this BEFORE accepting traffic — it used to
+ * run after listen(), leaving a window where requests 500'd on missing columns.
+ */
+export async function runSchemaMigrations(): Promise<void> {
   try {
     // Must succeed before any claimMigration() call below can work — the
     // one-shot data migrations (competition unification, outreach hours
@@ -70,11 +92,30 @@ export async function runBootMigrations(): Promise<void> {
     await storage.ensureProjectLinksColumn();
     await storage.ensureTaskSegments();
     await storage.ensureCertificationLevelsAndBadges();
+    // Pre-traffic on purpose: until it runs, certs above Level 1 would have no
+    // prerequisites and so would briefly be open to everyone.
+    const seeded = await storage.seedCertificationPrerequisites();
+    if (seeded > 0) console.log(`Seeded prerequisites for ${seeded} certifications from their levels.`);
     await storage.ensureCalendarCommentsColumn();
     await storage.ensureRecurrenceDaysColumn();
     await storage.ensureBacklogStatusDefault();
   } catch (e) {
     console.warn("Boot migration chain failed:", e);
+  }
+}
+
+/** Backfills, one-shot data migrations and index builds — safe to run while serving. */
+export async function runDataMigrations(): Promise<void> {
+  try {
+    const fixed = await storage.repairTimeEntryStatuses();
+    if (fixed > 0) console.log(`Repaired ${fixed} stale time-entry statuses.`);
+  } catch (e) {
+    console.warn("Time-entry status repair skipped:", e);
+  }
+  try {
+    await storage.ensurePerformanceIndexes();
+  } catch (e) {
+    console.warn("Performance index creation skipped:", e);
   }
   // Certifications v2 one-shots, in their own block so a failure here can't
   // abort the chain above. Order matters: the role rename must land before
@@ -87,6 +128,12 @@ export async function runBootMigrations(): Promise<void> {
     await storage.migrateCoachCapExempt();
   } catch (e) {
     console.warn("Certifications v2 migration skipped:", e);
+  }
+  // Needs schema_migrations and general_tasks.for_leadership (pre-traffic).
+  try {
+    await storage.seedLeadershipDefaults();
+  } catch (e) {
+    console.warn("Leadership default general tasks skipped:", e);
   }
   // Social media: add the Media Manager role to existing teams.
   try {

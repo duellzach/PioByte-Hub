@@ -6,6 +6,13 @@ const MANAGERS = ["Coach", "Team Captain", "SCRUM Master", "Department Head"];
 
 const router = Router();
 
+// Blank / missing = no due date on generated tasks; otherwise whole days >= 0.
+function parseDueOffset(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const n = parseInt(String(raw), 10);
+  return Number.isFinite(n) && n >= 0 ? Math.min(n, 365) : null;
+}
+
 router.get("/recurring-tasks", async (_req, res) => {
   try {
     res.json(await storage.getRecurringTemplates());
@@ -33,7 +40,7 @@ router.post("/recurring-tasks", requireRoles(...MANAGERS), async (req, res) => {
       assignees: (req.body.assignees || []).map((a: any) => parseInt(a)),
       deptOnly: !!req.body.deptOnly,
       frequency,
-      dueOffsetDays: parseInt(req.body.dueOffsetDays) || 0,
+      dueOffsetDays: parseDueOffset(req.body.dueOffsetDays),
       active: req.body.active !== false,
       createdBy: req.userId!,
     });
@@ -53,6 +60,7 @@ router.put("/recurring-tasks/:id", requireRoles(...MANAGERS), async (req, res) =
     delete data.createdBy;
     if (data.assignees) data.assignees = data.assignees.map((a: any) => parseInt(a));
     if (data.projectId) data.projectId = parseInt(data.projectId);
+    if ('dueOffsetDays' in data) data.dueOffsetDays = parseDueOffset(data.dueOffsetDays);
     const updated = await storage.updateRecurringTemplate(id, data);
     if (!updated) return res.status(404).json({ error: "Recurring task not found" });
     res.json(updated);

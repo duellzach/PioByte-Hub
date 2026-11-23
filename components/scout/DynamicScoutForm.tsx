@@ -1,3 +1,5 @@
+import Modal from '../ui/Modal';
+import { useDirty, useGuardedClose } from '../ui/unsaved';
 import React, { useState } from 'react';
 import { X, Camera } from 'lucide-react';
 import { Counter, StarRating, RatingSlider, TagInput } from './shared';
@@ -30,6 +32,7 @@ const DynamicScoutForm: React.FC<Props> = ({
   saveLabel, compressImage, pitScouts = [],
 }) => {
   const [customAuto, setCustomAuto] = useState('');
+  const close = useGuardedClose(useDirty(form, show), onClose, 'This scouting report hasn\'t been saved.');
   if (!show) return null;
 
   // Functional update so rapid successive edits (e.g. counter quick-adds) compose
@@ -176,14 +179,14 @@ const DynamicScoutForm: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[110] flex items-center justify-center p-4 animate-in fade-in duration-300">
+    <Modal onClose={close} z={110} label={title}>
       <div className="bg-white dark:bg-slate-800 rounded-2xl md:rounded-[40px] w-full max-w-2xl max-h-[90vh] overflow-auto p-6 md:p-10 shadow-2xl border-t-8 border-teamColor">
         <div className="flex justify-between items-start mb-6">
           <div>
             <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white tracking-tighter uppercase">{title}</h2>
             {subtitle && <p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest mt-1">{subtitle}</p>}
           </div>
-          <button onClick={onClose} className="p-2 bg-slate-50 dark:bg-slate-700 text-slate-400 hover:text-red-600 rounded-xl transition-all"><X size={20} /></button>
+          <button onClick={close} aria-label="Close" className="p-2 bg-slate-50 dark:bg-slate-700 text-slate-400 hover:text-red-600 rounded-xl transition-all"><X size={20} /></button>
         </div>
 
         <div className="space-y-6">
@@ -200,7 +203,7 @@ const DynamicScoutForm: React.FC<Props> = ({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 
