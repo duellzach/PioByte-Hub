@@ -14,7 +14,7 @@ import { useTeamSettings } from '../contexts/TeamSettingsContext';
 import { useTeamTime } from '../utils/timeFormat';
 import { hasAnyRole } from '../shared/roles';
 import { SOCIAL_SUBMIT_ROLES } from '../shared/social';
-import { useAppStyle, setAppStyle, setMetroAccent, METRO_ACCENTS } from '../utils/appStyle';
+import { useAppStyle, setAppStyle, METRO_ACCENTS } from '../utils/appStyle';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -261,20 +261,17 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
               <div className="flex-shrink-0"><LayoutGrid size={16} /></div>
               {!collapsed && <span>{metro ? 'CLASSIC MODE' : 'METRO MODE'}</span>}
             </button>
-            {metro && !collapsed && (
-              <div className="pb-accents" role="group" aria-label="Metro accent color">
-                {METRO_ACCENTS.map(a => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    title={a.id === 'team' ? `${a.label} (${settings.themeColor})` : a.label}
-                    aria-label={a.label}
-                    aria-pressed={accent === a.id}
-                    onClick={() => setMetroAccent(a.id)}
-                    style={{ background: a.id === 'team' ? settings.themeColor : a.color }}
-                  />
-                ))}
-              </div>
+            {metro && !isGuest && (
+              <NavLink
+                to="/"
+                state={{ pivot: 'settings' }}
+                onClick={() => setMobileMenuOpen(false)}
+                title="Accent color and other settings"
+                className={`pb-util w-full flex items-center ${collapsed ? 'justify-center py-2' : 'gap-2.5 px-3 py-2'}`}
+              >
+                <span className="pb-accent-chip flex-shrink-0" aria-hidden="true" />
+                {!collapsed && <span>accent: {METRO_ACCENTS.find(a => a.id === accent)?.label.toLowerCase()}</span>}
+              </NavLink>
             )}
 
             {!isGuest && pushStatus !== 'unsupported' && (

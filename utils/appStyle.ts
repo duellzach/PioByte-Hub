@@ -5,21 +5,38 @@ import { useEffect, useSyncExternalStore } from 'react';
  * style of the old Windows Phone / Windows 8 Start screen. A per-browser display
  * preference like dark mode (localStorage `piobyte_style`), so each person picks their own.
  *
- * Metro paints with one accent. "team" uses the team color from Control Panel; the
- * others are classic Metro accents and replace the team color everywhere while Metro is on.
+ * Metro paints with one accent, cobalt unless the person picks another; "team" uses the team
+ * color from Control Panel. While Metro is on, the accent replaces the team color everywhere.
  */
 export type AppStyle = 'classic' | 'metro';
+/**
+ * The Windows Phone accent palette (all but lime, amber and yellow, which can't carry white
+ * text), plus the team color from Control Panel. Metro starts on cobalt.
+ */
 export const METRO_ACCENTS = [
-  { id: 'team', label: 'Team color', color: '' },
   { id: 'cobalt', label: 'Cobalt', color: '#0050EF' },
-  { id: 'magenta', label: 'Magenta', color: '#D80073' },
+  { id: 'cyan', label: 'Cyan', color: '#1BA1E2' },
+  { id: 'teal', label: 'Teal', color: '#00ABA9' },
   { id: 'emerald', label: 'Emerald', color: '#008A00' },
+  { id: 'green', label: 'Green', color: '#60A917' },
+  { id: 'indigo', label: 'Indigo', color: '#6A00FF' },
+  { id: 'violet', label: 'Violet', color: '#AA00FF' },
+  { id: 'pink', label: 'Pink', color: '#F472D0' },
+  { id: 'magenta', label: 'Magenta', color: '#D80073' },
+  { id: 'crimson', label: 'Crimson', color: '#A20025' },
+  { id: 'red', label: 'Red', color: '#E51400' },
   { id: 'orange', label: 'Orange', color: '#FA6800' },
+  { id: 'brown', label: 'Brown', color: '#825A2C' },
+  { id: 'olive', label: 'Olive', color: '#6D8764' },
+  { id: 'steel', label: 'Steel', color: '#647687' },
+  { id: 'mauve', label: 'Mauve', color: '#76608A' },
+  { id: 'taupe', label: 'Taupe', color: '#87794E' },
+  { id: 'team', label: 'Team color', color: '' },
 ] as const;
 export type MetroAccent = (typeof METRO_ACCENTS)[number]['id'];
 
 const KEY = 'piobyte_style';
-const DEFAULT = 'classic:team';
+const DEFAULT = 'classic:cobalt';
 const listeners = new Set<() => void>();
 let current: string | null = null;
 
@@ -27,7 +44,7 @@ function read(): string {
   try {
     const [style, accent] = (localStorage.getItem(KEY) ?? '').split(':');
     const s = style === 'metro' ? 'metro' : 'classic';
-    const a = METRO_ACCENTS.some(x => x.id === accent) ? accent : 'team';
+    const a = METRO_ACCENTS.some(x => x.id === accent) ? accent : 'cobalt';
     return `${s}:${a}`;
   } catch { return DEFAULT; }
 }

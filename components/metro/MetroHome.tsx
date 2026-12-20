@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell, BookOpen, CalendarDays, Clock, Crosshair, DollarSign, Kanban, LayoutDashboard, ListChecks,
   ClipboardCheck, Maximize2, Megaphone, Pin, PinOff, Settings, ShieldCheck, SlidersHorizontal, Users,
@@ -121,7 +121,11 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
   // Who approves what (the same rules the pages and the server use).
   const approvesCerts = hasAnyRole(roles, [Role.Coach, Role.TeamCaptain, Role.Trainer, Role.DepartmentHead]);
 
-  const [pivot, setPivot] = useState<Pivot>('start');
+  // The sidebar's "accent" link opens straight onto the settings pivot (router state).
+  const location = useLocation();
+  const askedPivot = (location.state as { pivot?: Pivot } | null)?.pivot;
+  const [pivot, setPivot] = useState<Pivot>(askedPivot && PIVOTS.includes(askedPivot) ? askedPivot : 'start');
+  useEffect(() => { if (askedPivot && PIVOTS.includes(askedPivot)) setPivot(askedPivot); }, [askedPivot, location.key]);
   const [dx, setDx] = useState(110);
   const pivotIndex = PIVOTS.indexOf(pivot);
   // Pivots always lie to the right of the current one (they wrap round), so going to one

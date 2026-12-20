@@ -54,7 +54,7 @@ const MetroSettings: React.FC<{
     } finally { setPushBusy(false); }
   };
 
-  const accentName = METRO_ACCENTS.find(a => a.id === accent)?.label.toLowerCase() ?? 'team color';
+  const accentName = METRO_ACCENTS.find(a => a.id === accent)?.label.toLowerCase() ?? 'cobalt';
 
   return (
     <div className="pb-m-settings">
@@ -67,21 +67,28 @@ const MetroSettings: React.FC<{
       <Row label="metro look" value="tiles and big type; off goes back to the classic Hub">
         <Switch on label="Metro look" onChange={() => setAppStyle('classic')} />
       </Row>
-      <Row label="accent color" value={accentName}>
-        <div className="pb-m-swatches" role="group" aria-label="Accent color">
+      <div className="pb-m-set is-stacked">
+        <div className="pb-m-settext">
+          <span className="pb-m-setlabel">accent color</span>
+          <span className="pb-m-setvalue">{accentName} · tiles, buttons and highlights everywhere</span>
+        </div>
+        <div className="pb-m-accentgrid" role="radiogroup" aria-label="Accent color">
           {METRO_ACCENTS.map(a => (
             <button
               key={a.id}
               type="button"
-              aria-label={a.label}
+              role="radio"
+              aria-checked={accent === a.id}
+              aria-label={a.id === 'team' ? `Team color (${settings.themeColor})` : a.label}
               title={a.label}
-              aria-pressed={accent === a.id}
               onClick={() => setMetroAccent(a.id)}
               style={{ background: a.id === 'team' ? settings.themeColor : a.color }}
-            />
+            >
+              <span>{a.id === 'team' ? 'team' : a.label.toLowerCase()}</span>
+            </button>
           ))}
         </div>
-      </Row>
+      </div>
       {push !== 'unsupported' && (
         <Row
           label="notifications"

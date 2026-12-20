@@ -55,10 +55,23 @@ html.dark[data-style="metro"] {
   --m-ghost: #111; --m-unlit: #222; --m-unlit-ink: #fff; --m-panel: #111; --m-line: #2e2e2e;
 }
 /* A Metro accent replaces the team color everywhere (App.tsx sets the team color inline, hence !important). */
-html[data-style="metro"][data-accent="cobalt"]  { --team-color: #0050EF !important; --team-color-rgb: 0, 80, 239 !important; }
-html[data-style="metro"][data-accent="magenta"] { --team-color: #D80073 !important; --team-color-rgb: 216, 0, 115 !important; }
+html[data-style="metro"][data-accent="cobalt"] { --team-color: #0050EF !important; --team-color-rgb: 0, 80, 239 !important; }
+html[data-style="metro"][data-accent="cyan"] { --team-color: #1BA1E2 !important; --team-color-rgb: 27, 161, 226 !important; }
+html[data-style="metro"][data-accent="teal"] { --team-color: #00ABA9 !important; --team-color-rgb: 0, 171, 169 !important; }
 html[data-style="metro"][data-accent="emerald"] { --team-color: #008A00 !important; --team-color-rgb: 0, 138, 0 !important; }
-html[data-style="metro"][data-accent="orange"]  { --team-color: #FA6800 !important; --team-color-rgb: 250, 104, 0 !important; }
+html[data-style="metro"][data-accent="green"] { --team-color: #60A917 !important; --team-color-rgb: 96, 169, 23 !important; }
+html[data-style="metro"][data-accent="indigo"] { --team-color: #6A00FF !important; --team-color-rgb: 106, 0, 255 !important; }
+html[data-style="metro"][data-accent="violet"] { --team-color: #AA00FF !important; --team-color-rgb: 170, 0, 255 !important; }
+html[data-style="metro"][data-accent="pink"] { --team-color: #F472D0 !important; --team-color-rgb: 244, 114, 208 !important; }
+html[data-style="metro"][data-accent="magenta"] { --team-color: #D80073 !important; --team-color-rgb: 216, 0, 115 !important; }
+html[data-style="metro"][data-accent="crimson"] { --team-color: #A20025 !important; --team-color-rgb: 162, 0, 37 !important; }
+html[data-style="metro"][data-accent="red"] { --team-color: #E51400 !important; --team-color-rgb: 229, 20, 0 !important; }
+html[data-style="metro"][data-accent="orange"] { --team-color: #FA6800 !important; --team-color-rgb: 250, 104, 0 !important; }
+html[data-style="metro"][data-accent="brown"] { --team-color: #825A2C !important; --team-color-rgb: 130, 90, 44 !important; }
+html[data-style="metro"][data-accent="olive"] { --team-color: #6D8764 !important; --team-color-rgb: 109, 135, 100 !important; }
+html[data-style="metro"][data-accent="steel"] { --team-color: #647687 !important; --team-color-rgb: 100, 118, 135 !important; }
+html[data-style="metro"][data-accent="mauve"] { --team-color: #76608A !important; --team-color-rgb: 118, 96, 138 !important; }
+html[data-style="metro"][data-accent="taupe"] { --team-color: #87794E !important; --team-color-rgb: 135, 121, 78 !important; }
 
 html[data-style="metro"] body,
 html[data-style="metro"] #root { font-family: "Segoe UI", "Selawik", "Open Sans", system-ui, -apple-system, sans-serif; background: var(--m-bg); }
@@ -132,10 +145,38 @@ html[data-style="metro"] .pb-header-title { font-weight: 300 !important; text-tr
 html[data-style="metro"] .pb-header .bg-slate-50 { background: var(--m-panel); border-color: transparent; }
 html.dark[data-style="metro"] .pb-header .text-slate-800 { color: var(--m-ink); }
 
-/* Accent swatches (sidebar). */
-.pb-accents { display: flex; gap: 6px; padding: 4px 12px 8px; }
-.pb-accents button { width: 26px; height: 26px; border: 2px solid transparent; padding: 0; }
-.pb-accents button[aria-pressed="true"] { border-color: var(--m-ink, #fff); outline: 2px solid var(--m-bg, #000); outline-offset: -4px; }
+/* Sidebar: the current accent, as a square, linking to the picker. */
+.pb-accent-chip { display: inline-block; width: 16px; height: 16px; background: rgb(var(--team-color-rgb)); }
+
+/* ---- The pages beneath, in Metro ----------------------------------------------------------
+   Classic speaks in tiny, widely spaced capitals on boxed cards. Metro reads as plain type on
+   an open page: normal case, real sizes, hairlines instead of boxes, solid accent where Classic
+   used black slabs, and flat text boxes that light up in the accent. All of it is CSS over the
+   existing pages, so every feature works as before. Scoped to the page area and dialogs. */
+html[data-style="metro"] :is(.pb-page, [role="dialog"]) .uppercase { text-transform: none; }
+html[data-style="metro"] :is(.pb-page, [role="dialog"]) :is(.tracking-widest, .tracking-wider, .tracking-wide, .tracking-tighter, .tracking-tight, [class*="tracking-["]) { letter-spacing: 0; }
+html[data-style="metro"] :is(.pb-page, [role="dialog"]) :is(.text-\[5px\], .text-\[6px\], .text-\[7px\]) { font-size: 9px; }
+html[data-style="metro"] :is(.pb-page, [role="dialog"]) .text-\[8px\] { font-size: 10px; }
+html[data-style="metro"] :is(.pb-page, [role="dialog"]) .text-\[9px\] { font-size: 11px; }
+html[data-style="metro"] :is(.pb-page, [role="dialog"]) .text-\[10px\] { font-size: 12px; }
+html[data-style="metro"] :is(.pb-page, [role="dialog"]) .text-\[11px\] { font-size: 13px; }
+html[data-style="metro"] :is(.pb-page, [role="dialog"]) :is(.font-black, .font-extrabold) { font-weight: 600; }
+/* Hairlines, not boxes. */
+html[data-style="metro"] :is(.pb-page, [role="dialog"]) :is(.border-2, .md\:border-2) { border-width: 1px; }
+html[data-style="metro"]:not(.dark) :is(.pb-page, [role="dialog"]) :is(.border-slate-100, .border-slate-200, .border-gray-100, .border-gray-200) { border-color: var(--m-line); }
+html[data-style="metro"]:not(.dark) .pb-page :is(.bg-slate-50, .bg-slate-50\/50, .bg-gray-50) { background-color: #f7f7f7; }
+/* Black slabs (light theme) become solid accent, the way Metro carries emphasis. */
+html[data-style="metro"]:not(.dark) :is(.pb-page, [role="dialog"]) :is(.bg-slate-900, .bg-slate-950, .bg-black, .bg-gray-900) { background-color: rgb(var(--team-color-rgb)) !important; color: #fff; }
+html[data-style="metro"]:not(.dark) :is(.pb-page, [role="dialog"]) :is(.hover\:bg-slate-800, .hover\:bg-black):hover { background-color: color-mix(in srgb, rgb(var(--team-color-rgb)) 85%, #000) !important; }
+/* Text boxes: flat, a 2px line, lit in the accent while you type. */
+html[data-style="metro"] :is(.pb-page, [role="dialog"]) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) {
+  border: 2px solid var(--m-line); background-color: var(--m-bg); outline: none;
+}
+html[data-style="metro"] :is(.pb-page, [role="dialog"]) :is(input, select, textarea):focus { border-color: rgb(var(--team-color-rgb)) !important; }
+html.dark[data-style="metro"] :is(.pb-page, [role="dialog"]) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) { border-color: #3a3a3a; background-color: #000; }
+html[data-style="metro"] :is(.pb-page, [role="dialog"]) :is(input[type="checkbox"], input[type="radio"]) { accent-color: rgb(var(--team-color-rgb)); }
+/* Dialogs: a full-width band across the screen, as Metro message boxes were. */
+html[data-style="metro"] [role="dialog"] { border: 0; }
 
 /* Each page turns in on a hinge at its left edge. */
 html[data-style="metro"] .pb-turn { animation: pb-m-pagein .55s cubic-bezier(.1,.9,.2,1) backwards; transform-origin: 0 50%; }
@@ -305,6 +346,14 @@ html[data-style="metro"] .pb-turn { animation: pb-m-pagein .55s cubic-bezier(.1,
 .pb-m-swatches button { width: 34px; height: 34px; padding: 0; border: 2px solid transparent; cursor: pointer; }
 .pb-m-swatches button[aria-pressed="true"] { border-color: var(--m-ink); outline: 2px solid var(--m-bg); outline-offset: -5px; }
 .pb-m-button:disabled { opacity: .4; cursor: default; background: none; color: var(--m-ink); }
+
+.pb-m-set.is-stacked { flex-direction: column; align-items: stretch; }
+.pb-m-accentgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 8px; max-width: 620px; }
+.pb-m-accentgrid button { position: relative; aspect-ratio: 1; padding: 0; border: 0; cursor: pointer; color: #fff; text-align: left; }
+.pb-m-accentgrid button span { position: absolute; left: 7px; bottom: 5px; font-size: 12px; font-weight: 600; }
+.pb-m-accentgrid button[aria-checked="true"] { outline: 3px solid var(--m-ink); outline-offset: 2px; }
+.pb-m-accentgrid button:focus-visible { outline: 3px solid var(--m-ink); outline-offset: 2px; }
+.pb-m-accentgrid button:hover { filter: brightness(1.08); }
 
 /* The classic Home, inside the "feed" pivot. */
 .pb-m-feed { max-width: 1280px; }
