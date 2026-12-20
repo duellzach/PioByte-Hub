@@ -71,7 +71,7 @@ const Fundraising: React.FC<FundraisingProps> = ({ currentUser, users }) => {
   return (
     <div className="space-y-8 max-w-4xl mx-auto animate-in fade-in duration-500">
       <div>
-        <h1 className="text-4xl font-black text-slate-900 dark:text-white tracking-tighter uppercase">Fundraising</h1>
+        <h1 className="pb-own-title text-4xl font-black text-slate-900 dark:text-white tracking-tighter uppercase">Fundraising</h1>
         <p className="text-teamColor font-black text-xs uppercase tracking-widest mt-1">Contributions & progress</p>
       </div>
 

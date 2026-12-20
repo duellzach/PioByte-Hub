@@ -21,6 +21,8 @@ interface Props {
   state: AppState;
   pages: SearchPage[];
   onOpenTask: (task: Task) => void;
+  /** Metro's app bar draws the button as a round icon with a word under it. */
+  variant?: 'metro';
 }
 
 type Kind = 'page' | 'task' | 'board' | 'person' | 'cert' | 'event' | 'resource';
@@ -55,7 +57,7 @@ function score(query: string, title: string, extra = ''): number {
 
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
-const GlobalSearch: React.FC<Props> = ({ state, pages, onOpenTask }) => {
+const GlobalSearch: React.FC<Props> = ({ state, pages, onOpenTask, variant }) => {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -167,6 +169,18 @@ const GlobalSearch: React.FC<Props> = ({ state, pages, onOpenTask }) => {
 
   return (
     <>
+      {variant === 'metro' ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="pb-mx-btn"
+          aria-label="Search"
+          aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
+        >
+          <span className="pb-mx-circle"><Search size={18} strokeWidth={1.6} /></span>
+          <span className="pb-mx-label">search</span>
+        </button>
+      ) : (
       <button
         onClick={() => setOpen(true)}
         className="flex items-center gap-2 px-2.5 py-1.5 sm:pr-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 text-slate-500 dark:text-slate-300 hover:border-teamColor hover:text-slate-700 dark:hover:text-white transition-colors"
@@ -177,6 +191,7 @@ const GlobalSearch: React.FC<Props> = ({ state, pages, onOpenTask }) => {
         <span className="hidden lg:inline text-xs font-semibold w-28 text-left">Search…</span>
         <kbd className="hidden lg:inline text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
+      )}
 
       {open && (
         <Modal onClose={close} z={250} label="Search the hub">

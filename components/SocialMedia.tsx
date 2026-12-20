@@ -141,7 +141,7 @@ const SocialMedia: React.FC<Props> = ({ currentUser }) => {
   return (
     <div className="space-y-6 max-w-5xl mx-auto animate-in fade-in duration-500">
       <div>
-        <h1 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white tracking-tighter uppercase">Social Media</h1>
+        <h1 className="pb-own-title text-3xl sm:text-4xl font-black text-slate-900 dark:text-white tracking-tighter uppercase">Social Media</h1>
         <p className="text-teamColor font-black text-xs uppercase tracking-widest mt-1">Instagram &amp; Facebook · {isCoach ? 'Review and schedule' : 'Write, schedule, submit'}</p>
       </div>
 

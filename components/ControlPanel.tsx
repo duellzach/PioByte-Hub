@@ -425,7 +425,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ currentUserRoles, currentUs
             <Settings size={20} style={{ color: form.themeColor }} />
           </div>
           <div>
-            <h1 className="font-black text-lg text-slate-900 dark:text-slate-100 uppercase tracking-tight">Control Panel</h1>
+            <h1 className="pb-own-title font-black text-lg text-slate-900 dark:text-slate-100 uppercase tracking-tight">Control Panel</h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">Team configuration &amp; branding</p>
           </div>
         </div>

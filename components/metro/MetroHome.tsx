@@ -4,7 +4,6 @@ import {
   Bell, BookOpen, CalendarDays, Clock, Crosshair, DollarSign, Kanban, LayoutDashboard, ListChecks,
   ClipboardCheck, Maximize2, Megaphone, Pin, PinOff, Settings, ShieldCheck, SlidersHorizontal, Users,
 } from 'lucide-react';
-import Home from '../Home';
 import TeamLogo from '../TeamLogo';
 import type { AppState, Announcement, Task } from '../../types';
 import { Role, TaskStatus } from '../../types';
@@ -17,11 +16,17 @@ import { hasAnyRole } from '../../shared/roles';
 import { SOCIAL_SUBMIT_ROLES } from '../../shared/social';
 import { prefersReducedMotion } from '../../utils/appStyle';
 import MetroSettings from './MetroSettings';
+import { useMetroFrame } from './MetroFrame';
 import { TileBars, TileClock, TileMosaic, TileProgress, TileRing, TileStack } from './tileArt';
 
 /**
- * Metro mode's Home (utils/appStyle.ts): a Start screen of live tiles, with three pivots —
- * start, my work, and feed (the classic Home, re-skinned, so nothing Home does is lost).
+ * Metro mode's Home (utils/appStyle.ts): a panorama, as on Windows Phone. One long canvas
+ * runs off to the right in sections (start's live tiles, my work, apps, settings), and the
+ * next one always peeks in at the edge. It scrolls sideways (swipe, trackpad, the mouse wheel
+ * where a section has nothing to scroll down, arrow keys, or a section's name); as it does,
+ * MetroFrame's layers behind it slide by less, the further back they are. "apps" lists every
+ * page this person can open, in place of Classic's sidebar. The classic Home's feed is the
+ * /feed page (the announcements tile opens it).
  *
  * Tiles show charts, people and pictures drawn from the same AppState Home reads; they flip
  * or peek to a second face, tilt toward where they're pressed, and turnstile out round the
@@ -69,7 +74,7 @@ interface TileSpec {
   faces: (size: Size) => { front: Face; back?: Face };
 }
 
-const PIVOTS = ['start', 'my work', 'feed', 'settings'] as const;
+const PIVOTS = ['start', 'my work', 'apps', 'settings'] as const;
 type Pivot = (typeof PIVOTS)[number];
 
 const STATUS_ORDER: Record<string, number> = {
@@ -121,19 +126,64 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
   // Who approves what (the same rules the pages and the server use).
   const approvesCerts = hasAnyRole(roles, [Role.Coach, Role.TeamCaptain, Role.Trainer, Role.DepartmentHead]);
 
-  // The sidebar's "accent" link opens straight onto the settings pivot (router state).
+  const { go, setDepth } = useMetroFrame();
+
+  // ---- The panorama: sections side by side, scrolled across ----
+  const panoRef = useRef<HTMLDivElement>(null);
+  const sectionRefs = useRef<Partial<Record<Pivot, HTMLElement | null>>>({});
+  const [pivot, setPivot] = useState<Pivot>('start');
+  const scrollToSection = (p: Pivot, smooth = true) => {
+    const pano = panoRef.current, sec = sectionRefs.current[p];
+    if (!pano || !sec) return;
+    const left = sec.offsetLeft - parseFloat(getComputedStyle(pano).paddingLeft || '0');
+    pano.scrollTo({ left, behavior: smooth && !prefersReducedMotion() ? 'smooth' : 'auto' });
+  };
+  const onPanoScroll = () => {
+    const pano = panoRef.current;
+    if (!pano) return;
+    setDepth(pano.scrollLeft, 0);
+    const pad = parseFloat(getComputedStyle(pano).paddingLeft || '0');
+    let best: Pivot = 'start', dist = Infinity;
+    for (const p of PIVOTS) {
+      const sec = sectionRefs.current[p];
+      if (!sec) continue;
+      const d = Math.abs(sec.offsetLeft - pad - pano.scrollLeft);
+      if (d < dist) { dist = d; best = p; }
+    }
+    if (best !== pivot) setPivot(best);
+  };
+  // App bar's "settings" (router state) opens straight onto that section.
   const location = useLocation();
   const askedPivot = (location.state as { pivot?: Pivot } | null)?.pivot;
-  const [pivot, setPivot] = useState<Pivot>(askedPivot && PIVOTS.includes(askedPivot) ? askedPivot : 'start');
-  useEffect(() => { if (askedPivot && PIVOTS.includes(askedPivot)) setPivot(askedPivot); }, [askedPivot, location.key]);
-  const [dx, setDx] = useState(110);
-  const pivotIndex = PIVOTS.indexOf(pivot);
-  // Pivots always lie to the right of the current one (they wrap round), so going to one
-  // slides in from the right; only the left arrow key goes back the other way.
-  const choosePivot = (p: Pivot, back = false) => {
-    if (p === pivot) return;
-    setDx(back ? -110 : 110);
-    setPivot(p);
+  useEffect(() => {
+    if (!askedPivot || !PIVOTS.includes(askedPivot)) return;
+    const raf = requestAnimationFrame(() => scrollToSection(askedPivot, false));
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askedPivot, location.key]);
+  // A vertical wheel moves across where the section under it has nothing to scroll down.
+  useEffect(() => {
+    const pano = panoRef.current;
+    if (!pano) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const sec = (e.target as HTMLElement).closest<HTMLElement>('.pb-m-secbody');
+      if (sec && sec.scrollHeight > sec.clientHeight + 2) {
+        const atEnd = e.deltaY > 0 ? sec.scrollTop + sec.clientHeight >= sec.scrollHeight - 2 : sec.scrollTop <= 0;
+        if (!atEnd) return;
+      }
+      e.preventDefault();
+      pano.scrollLeft += e.deltaY;
+    };
+    pano.addEventListener('wheel', onWheel, { passive: false });
+    return () => pano.removeEventListener('wheel', onWheel);
+  }, []);
+  const onPanoKey = (e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    if ((e.target as HTMLElement).closest('input, textarea, select, [role="radiogroup"], [role="switch"]')) return;
+    e.preventDefault();
+    const i = PIVOTS.indexOf(pivot) + (e.key === 'ArrowRight' ? 1 : -1);
+    if (i >= 0 && i < PIVOTS.length) scrollToSection(PIVOTS[i]);
   };
 
   // The next event this person can sign up for (the calendar tile's back).
@@ -303,7 +353,7 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
     { id: 'resources', name: 'resources', sizes: ['s', 'm'], icon: ic(BookOpen), to: '/resources', faces: () => ({ front: { icon: <BookOpen size={52} strokeWidth={1.1} /> } }) },
     { id: 'certs', name: 'certifications', sizes: ['s', 'm'], icon: ic(ShieldCheck), to: '/certifications', faces: () => ({ front: { icon: <ShieldCheck size={52} strokeWidth={1.1} /> } }) },
     {
-      id: 'feed', name: 'announcements', sizes: ['w', 'm', 's'], icon: ic(Megaphone), pivot: 'feed', motion: latest ? 'peek' : undefined,
+      id: 'feed', name: 'announcements', sizes: ['w', 'm', 's'], icon: ic(Megaphone), to: '/feed', motion: latest ? 'peek' : undefined,
       says: latest?.text,
       faces: () => ({
         front: latest
@@ -469,7 +519,7 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
   const [leaving, setLeaving] = useState(false);
   const open = (t: TileSpec) => {
     if (editing) { cycleSize(t); return; }
-    if (t.pivot) { choosePivot(t.pivot); return; }
+    if (t.pivot) { scrollToSection(t.pivot); return; }
     if (!t.to || leaving) return;
     const grid = gridRef.current;
     if (!grid || prefersReducedMotion()) { navigate(t.to); return; }
@@ -483,17 +533,6 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
     });
     setLeaving(true);
     window.setTimeout(() => navigate(t.to!), 420);
-  };
-
-  // ---- Pivot headers: the chosen one first, the rest following and wrapping round ----
-  const pivotRefs = useRef<Partial<Record<Pivot, HTMLButtonElement | null>>>({});
-  const pivotOrder = PIVOTS.map((_, i) => PIVOTS[(pivotIndex + i) % PIVOTS.length]);
-  const onPivotKey = (e: React.KeyboardEvent) => {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-    e.preventDefault();
-    const next = PIVOTS[(pivotIndex + (e.key === 'ArrowRight' ? 1 : PIVOTS.length - 1)) % PIVOTS.length];
-    choosePivot(next, e.key === 'ArrowLeft');
-    window.requestAnimationFrame(() => pivotRefs.current[next]?.focus());
   };
 
   const renderFace = (f: Face, which: 'front' | 'back', motion?: 'flip' | 'peek') => (
@@ -559,160 +598,166 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
     );
   };
 
+  // Every page this person can open, A to Z: Metro's stand-in for Classic's sidebar.
+  const apps = [
+    { name: 'boards', to: '/boards', icon: Kanban },
+    { name: 'calendar', to: '/calendar', icon: CalendarDays },
+    { name: 'certifications', to: '/certifications', icon: ShieldCheck },
+    ...(isCoachOrCaptain ? [{ name: 'control panel', to: '/control-panel', icon: Settings }] : []),
+    { name: 'events', to: '/scout', icon: Crosshair },
+    { name: 'feed', to: '/feed', icon: Megaphone },
+    ...(isCoach ? [{ name: 'fundraising', to: '/fundraising', icon: DollarSign }] : []),
+    { name: 'people', to: '/team', icon: Users },
+    { name: 'resources', to: '/resources', icon: BookOpen },
+    ...(canUseSocial ? [{ name: 'social', to: '/social', icon: Megaphone }] : []),
+    { name: 'time', to: '/time', icon: Clock },
+    { name: 'war room', to: '/war-room', icon: LayoutDashboard },
+  ];
+
+  const sectionId = (p: Pivot) => `pb-m-sec-${PIVOTS.indexOf(p)}`;
+  const section = (p: Pivot, content: React.ReactNode) => (
+    <section
+      key={p}
+      ref={el => { sectionRefs.current[p] = el; }}
+      className={`pb-m-sec is-${p.replace(' ', '-')}${p === pivot ? ' is-current' : ''}`}
+      aria-labelledby={sectionId(p)}
+    >
+      <h2 className="pb-m-sechead" id={sectionId(p)}>
+        <button type="button" onClick={() => scrollToSection(p)} tabIndex={p === pivot ? -1 : 0}>{p}</button>
+      </h2>
+      <div className="pb-m-secbody">{content}</div>
+    </section>
+  );
+
   return (
     <div className="pb-m-hub">
-      <div className="pb-m-bgword" aria-hidden="true" style={{ transform: `translateX(${-pivotIndex * 18}vw)` }}>
-        {settings.teamName.toLowerCase()}
-      </div>
       <div className="pb-m-brand">
-        {settings.teamName} hub · team {settings.teamNumber}
+        {user?.name ? `${user.name.toLowerCase()} · ` : ''}team {settings.teamNumber}
       </div>
-      <div
-        key={pivot}
-        className="pb-m-pivots"
-        role="tablist"
-        aria-label="Home"
-        onKeyDown={onPivotKey}
-        style={{ '--dx': `${dx}px` } as React.CSSProperties}
-      >
-        {pivotOrder.map(p => (
-          <button
-            key={p}
-            ref={el => { pivotRefs.current[p] = el; }}
-            role="tab"
-            id={`pb-m-tab-${PIVOTS.indexOf(p)}`}
-            aria-selected={p === pivot}
-            aria-controls="pb-m-panel"
-            tabIndex={p === pivot ? 0 : -1}
-            onClick={() => choosePivot(p)}
-          >
-            {p}
-          </button>
-        ))}
-      </div>
-
-      <div id="pb-m-panel" role="tabpanel" aria-labelledby={`pb-m-tab-${pivotIndex}`} className="pb-m-panel">
-        <div key={pivot} className="pb-m-st" style={{ '--dx': `${dx}px` } as React.CSSProperties}>
-          {pivot === 'start' && (
-            <>
-              <div className="pb-m-tiles" ref={gridRef}>
-                {cells.map((c, i) => c.kind === 'tile'
-                  ? renderTile(c.tile)
-                  : <div key={`q${i}`} className="pb-m-quad">{c.tiles.map(renderTile)}</div>)}
+      <div className="pb-m-pano" ref={panoRef} onScroll={onPanoScroll} onKeyDown={onPanoKey}>
+        {section('start', (
+          <>
+          <div className="pb-m-tiles" ref={gridRef}>
+            {cells.map((c, i) => c.kind === 'tile'
+              ? renderTile(c.tile)
+              : <div key={`q${i}`} className="pb-m-quad">{c.tiles.map(renderTile)}</div>)}
+          </div>
+          <div className="pb-m-tools">
+            <button type="button" className="pb-m-button" onClick={() => setEditing(e => !e)} aria-pressed={editing}>
+              {editing ? 'done' : 'customize'}
+            </button>
+            {editing && <span className="pb-m-hint">Press a tile to resize it, or unpin it.</span>}
+            {editing && (layout.hidden.length > 0 || Object.keys(layout.sizes).length > 0) && (
+              <button type="button" className="pb-m-link" onClick={() => updateLayout(() => ({ sizes: {}, hidden: [] }))}>reset layout</button>
+            )}
+          </div>
+          {editing && unpinned.length > 0 && (
+            <div className="pb-m-unpinned">
+              <h2 className="pb-m-h2">unpinned</h2>
+              <div className="pb-m-pinlist">
+                {unpinned.map(t => (
+                  <button key={t.id} type="button" className="pb-m-pinback" onClick={() => pin(t.id)} aria-label={`Pin ${t.name} to start`}>
+                    <span className="pb-m-chip is-lit">{t.icon}</span>
+                    <span>{t.name}</span>
+                    <Pin size={14} />
+                  </button>
+                ))}
               </div>
-              <div className="pb-m-tools">
-                <button type="button" className="pb-m-button" onClick={() => setEditing(e => !e)} aria-pressed={editing}>
-                  {editing ? 'done' : 'customize'}
-                </button>
-                {editing && <span className="pb-m-hint">Press a tile to resize it, or unpin it.</span>}
-                {editing && (layout.hidden.length > 0 || Object.keys(layout.sizes).length > 0) && (
-                  <button type="button" className="pb-m-link" onClick={() => updateLayout(() => ({ sizes: {}, hidden: [] }))}>reset layout</button>
-                )}
-              </div>
-              {editing && unpinned.length > 0 && (
-                <div className="pb-m-unpinned">
-                  <h2 className="pb-m-h2">unpinned</h2>
-                  <div className="pb-m-pinlist">
-                    {unpinned.map(t => (
-                      <button key={t.id} type="button" className="pb-m-pinback" onClick={() => pin(t.id)} aria-label={`Pin ${t.name} to start`}>
-                        <span className="pb-m-chip is-lit">{t.icon}</span>
-                        <span>{t.name}</span>
-                        <Pin size={14} />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {pivot === 'my work' && (
-            <>
-              {approvals.length > 0 && (
-                <>
-                  <h2 className="pb-m-h2" style={{ marginTop: 0 }}>to approve</h2>
-                  <ul className="pb-m-list">
-                    {approvals.map(r => (
-                      <li key={r.id}>
-                        <button type="button" className="pb-m-row" onClick={() => navigate(r.to)}>
-                          <span className={`pb-m-chip${r.n ? ' is-warn' : ''}`}>{r.n}</span>
-                          <span className="pb-m-rowtext">
-                            <span className="pb-m-rowtitle">{r.label}</span>
-                            <span className="pb-m-rowsub">{r.n ? 'open to review' : 'nothing waiting'}</span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-              {myUnread.length > 0 && (
-                <>
-                  <h2 className="pb-m-h2" style={approvals.length ? undefined : { marginTop: 0 }}>new for you</h2>
-                  <ul className="pb-m-list">
-                    {myUnread.slice(0, 5).map(n => {
-                      const task = state.tasks.find(t => t.id === n.taskId);
-                      return (
-                        <li key={n.id}>
-                          <button type="button" className="pb-m-row" onClick={() => { if (task) onTaskClick(task); props.onClearNotification(n.id); }}>
-                            <span className="pb-m-chip is-lit"><Bell size={24} strokeWidth={1.5} /></span>
-                            <span className="pb-m-rowtext">
-                              <span className="pb-m-rowtitle">{n.message}</span>
-                              <span className="pb-m-rowsub">{usersById.get(n.fromUserId)?.name || 'Team'} · {ago(n.timestamp)}</span>
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </>
-              )}
-              <h2 className="pb-m-h2" style={myUnread.length || approvals.length ? undefined : { marginTop: 0 }}>on you</h2>
-              {myOpen.length === 0
-                ? <p className="pb-m-empty">Nothing assigned to you right now.</p>
-                : (
-                  <ul className="pb-m-list">
-                    {myOpen.map(t => {
-                      const done = t.successCriteria?.length ? t.successCriteria.filter(c => c.completed).length / t.successCriteria.length : null;
-                      return (
-                        <li key={t.id}>
-                          <button type="button" className="pb-m-row" onClick={() => onTaskClick(t)}>
-                            <span className={`pb-m-chip${t.status === TaskStatus.Blocked ? ' is-warn' : t.status === TaskStatus.InProgress ? ' is-lit' : ''}`} title="Effort points">
-                              {t.effort ?? '–'}
-                            </span>
-                            <span className="pb-m-rowtext">
-                              <span className="pb-m-rowtitle">{t.title}</span>
-                              <span className="pb-m-rowsub">
-                                {[projectsById.get(t.projectId)?.name, t.status.toLowerCase(), dueLabel(t)].filter(Boolean).join(' · ')}
-                              </span>
-                              {done !== null && (
-                                <span className="pb-m-rowbar" title={`${Math.round(done * 100)}% of success criteria met`}><b style={{ width: `${done * 100}%` }} /></span>
-                              )}
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-            </>
-          )}
-
-          {pivot === 'settings' && (
-            <MetroSettings
-              darkMode={props.darkMode}
-              onToggleDarkMode={props.onToggleDarkMode}
-              tilesCustomized={layout.hidden.length > 0 || Object.keys(layout.sizes).length > 0}
-              onResetTiles={() => updateLayout(() => ({ sizes: {}, hidden: [] }))}
-            />
-          )}
-
-          {pivot === 'feed' && (
-            <div className="pb-m-feed">
-              <Home {...props} />
             </div>
           )}
-        </div>
+          </>
+        ))}
+        {section('my work', (
+          <>
+          {approvals.length > 0 && (
+            <>
+              <h2 className="pb-m-h2" style={{ marginTop: 0 }}>to approve</h2>
+              <ul className="pb-m-list">
+                {approvals.map(r => (
+                  <li key={r.id}>
+                    <button type="button" className="pb-m-row" onClick={() => go(r.to)}>
+                      <span className={`pb-m-chip${r.n ? ' is-warn' : ''}`}>{r.n}</span>
+                      <span className="pb-m-rowtext">
+                        <span className="pb-m-rowtitle">{r.label}</span>
+                        <span className="pb-m-rowsub">{r.n ? 'open to review' : 'nothing waiting'}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {myUnread.length > 0 && (
+            <>
+              <h2 className="pb-m-h2" style={approvals.length ? undefined : { marginTop: 0 }}>new for you</h2>
+              <ul className="pb-m-list">
+                {myUnread.slice(0, 5).map(n => {
+                  const task = state.tasks.find(t => t.id === n.taskId);
+                  return (
+                    <li key={n.id}>
+                      <button type="button" className="pb-m-row" onClick={() => { if (task) onTaskClick(task); props.onClearNotification(n.id); }}>
+                        <span className="pb-m-chip is-lit"><Bell size={24} strokeWidth={1.5} /></span>
+                        <span className="pb-m-rowtext">
+                          <span className="pb-m-rowtitle">{n.message}</span>
+                          <span className="pb-m-rowsub">{usersById.get(n.fromUserId)?.name || 'Team'} · {ago(n.timestamp)}</span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+          <h2 className="pb-m-h2" style={myUnread.length || approvals.length ? undefined : { marginTop: 0 }}>on you</h2>
+          {myOpen.length === 0
+            ? <p className="pb-m-empty">Nothing assigned to you right now.</p>
+            : (
+              <ul className="pb-m-list">
+                {myOpen.map(t => {
+                  const done = t.successCriteria?.length ? t.successCriteria.filter(c => c.completed).length / t.successCriteria.length : null;
+                  return (
+                    <li key={t.id}>
+                      <button type="button" className="pb-m-row" onClick={() => onTaskClick(t)}>
+                        <span className={`pb-m-chip${t.status === TaskStatus.Blocked ? ' is-warn' : t.status === TaskStatus.InProgress ? ' is-lit' : ''}`} title="Effort points">
+                          {t.effort ?? '–'}
+                        </span>
+                        <span className="pb-m-rowtext">
+                          <span className="pb-m-rowtitle">{t.title}</span>
+                          <span className="pb-m-rowsub">
+                            {[projectsById.get(t.projectId)?.name, t.status.toLowerCase(), dueLabel(t)].filter(Boolean).join(' · ')}
+                          </span>
+                          {done !== null && (
+                            <span className="pb-m-rowbar" title={`${Math.round(done * 100)}% of success criteria met`}><b style={{ width: `${done * 100}%` }} /></span>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </>
+        ))}
+        {section('apps', (
+          <ul className="pb-m-list pb-m-apps">
+            {apps.map(a => (
+              <li key={a.to}>
+                <button type="button" className="pb-m-row" onClick={() => go(a.to)}>
+                  <span className="pb-m-chip is-lit"><a.icon size={24} strokeWidth={1.5} /></span>
+                  <span className="pb-m-rowtext"><span className="pb-m-apptitle">{a.name}</span></span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ))}
+        {section('settings', (
+          <MetroSettings
+            darkMode={props.darkMode}
+            onToggleDarkMode={props.onToggleDarkMode}
+            tilesCustomized={layout.hidden.length > 0 || Object.keys(layout.sizes).length > 0}
+            onResetTiles={() => updateLayout(() => ({ sizes: {}, hidden: [] }))}
+          />
+        ))}
       </div>
     </div>
   );

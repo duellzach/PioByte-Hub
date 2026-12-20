@@ -691,7 +691,7 @@ const Calendar: React.FC<CalendarProps> = ({ currentUser }) => {
     <div className="w-full h-full flex flex-col gap-4 animate-in fade-in duration-300 overflow-auto pb-6">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white uppercase tracking-tighter">Calendar</h1>
+          <h1 className="pb-own-title text-2xl md:text-3xl font-black text-slate-900 dark:text-white uppercase tracking-tighter">Calendar</h1>
           <p className="text-[10px] font-black text-teamColor uppercase tracking-[0.3em] mt-0.5">Season Schedule & Events</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">

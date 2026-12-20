@@ -62,7 +62,7 @@ const App: React.FC = () => {
   const [isCloudSynced, setIsCloudSynced] = useState(false);
   const [showConfetti, setShowConfetti] = useState(false);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('piobyte_dark_mode') === 'true');
-  // Classic or Metro (a per-browser choice, toggled in the sidebar); applied to <html> for index.css.
+  // Classic or Metro (a per-browser choice, switched on from Classic's sidebar, off from Metro's app bar); applied to <html> for index.css.
   useApplyAppStyle();
   const { metro } = useAppStyle();
   const [teamSettings, setTeamSettings] = useState<TeamSettingsData>(DEFAULT_TEAM_SETTINGS);
@@ -600,6 +600,8 @@ const App: React.FC = () => {
                   ? <MetroHome {...homeProps} darkMode={darkMode} onToggleDarkMode={() => setDarkMode(!darkMode)} />
                   : <Home {...homeProps} />
               } />
+              {/* Metro's Start has no room for the classic Home's feed, so it opens as a page of its own. */}
+              <Route path="/feed" element={isGuest || !metro ? <Navigate to={isGuest ? '/scout' : '/'} replace /> : <Home {...homeProps} />} />
               <Route path="/war-room" element={isGuest ? <Navigate to="/scout" replace /> :
                 <Dashboard 
                   state={state} 

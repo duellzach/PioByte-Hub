@@ -7,10 +7,10 @@ import { METRO_ACCENTS, setAppStyle, setMetroAccent, useAppStyle } from '../../u
 import { useTeamSettings } from '../../contexts/TeamSettingsContext';
 
 /**
- * Metro's "settings" pivot: this person's own display and device choices, laid out like the
+ * Metro's "settings" section on Start: this person's own display and device choices, laid out like the
  * Windows Phone settings list (a big light label, its value beneath, a flat switch). Team-wide
  * settings stay in Control Panel; nothing here goes to the server except the push subscription,
- * which the sidebar's notifications button already manages the same way.
+ * which the app bar's "..." menu also manages the same way.
  */
 const Switch: React.FC<{ on: boolean; label: string; onChange: () => void; disabled?: boolean }> = ({ on, label, onChange, disabled }) => (
   <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} className="pb-m-switch" onClick={onChange}>
