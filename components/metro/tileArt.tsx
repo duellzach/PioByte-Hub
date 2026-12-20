@@ -139,24 +139,6 @@ export const TileMosaic: React.FC<{ names: string[]; cols?: number; rows?: numbe
   );
 };
 
-/** A radar sweep for the events tile. */
-export const TileRadar: React.FC = () => (
-  <div className="pb-m-radar" aria-hidden="true">
-    <svg viewBox="0 0 100 100">
-      <circle cx="50" cy="50" r="46" fill="none" stroke="#fff" strokeOpacity=".35" />
-      <circle cx="50" cy="50" r="30" fill="none" stroke="#fff" strokeOpacity=".35" />
-      <circle cx="50" cy="50" r="14" fill="none" stroke="#fff" strokeOpacity=".35" />
-      <line x1="50" y1="4" x2="50" y2="96" stroke="#fff" strokeOpacity=".2" />
-      <line x1="4" y1="50" x2="96" y2="50" stroke="#fff" strokeOpacity=".2" />
-      <g className="pb-m-sweep">
-        <path d="M50 50 L50 4 A46 46 0 0 1 82.5 17.5 Z" fill="#fff" fillOpacity=".28" />
-      </g>
-      <circle cx="68" cy="34" r="3" fill="#fff" className="pb-m-blip" />
-      <circle cx="30" cy="62" r="2.5" fill="#fff" className="pb-m-blip" style={{ animationDelay: '1.4s' }} />
-    </svg>
-  </div>
-);
-
 /** A clock face that keeps time. */
 export const TileClock: React.FC = () => {
   const [now, setNow] = useState(() => new Date());

@@ -16,7 +16,7 @@ import { parseLocalDate } from '../../utils/dates';
 import { hasAnyRole } from '../../shared/roles';
 import { SOCIAL_SUBMIT_ROLES } from '../../shared/social';
 import { prefersReducedMotion } from '../../utils/appStyle';
-import { TileBars, TileClock, TileMosaic, TileProgress, TileRadar, TileRing, TileStack } from './tileArt';
+import { TileBars, TileClock, TileMosaic, TileProgress, TileRing, TileStack } from './tileArt';
 
 /**
  * Metro mode's Home (utils/appStyle.ts): a Start screen of live tiles, with three pivots —
@@ -132,6 +132,27 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
     return () => { live = false; };
   }, []);
 
+  // The competition the events tile counts down to: one on now, else the soonest ahead.
+  const [competition, setCompetition] = useState<{ name: string; location?: string; start: Date; end: Date } | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.scout.getEvents().then(list => {
+      if (!live || !Array.isArray(list)) return;
+      const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+      const upcoming = list
+        .filter(e => !e.archived && e.startDate)
+        .map(e => {
+          const start = parseLocalDate(e.startDate);
+          const end = e.endDate ? parseLocalDate(e.endDate) : start;
+          return { name: e.name as string, location: e.location as string | undefined, start, end };
+        })
+        .filter(e => !isNaN(e.start.getTime()) && e.end.getTime() >= d0.getTime())
+        .sort((a, b) => a.start.getTime() - b.start.getTime());
+      setCompetition(upcoming[0] ?? null);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+
   // ---- Numbers and series the tiles draw ----
   const live = useMemo(() => onLiveBoard(state.tasks, state.projects), [state.tasks, state.projects]);
   const usersById = useMemo(() => new Map(state.users.map(u => [u.id, u])), [state.users]);
@@ -196,6 +217,7 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
     [state.announcements, user],
   );
   const today = new Date();
+  const compDays = competition ? Math.max(0, Math.round((competition.start.getTime() - today0) / DAY)) : null;
   const eventDate = nextEvent?.startDate ? parseLocalDate(nextEvent.startDate) : null;
 
   const ic = (Icon: React.ComponentType<{ size?: number; strokeWidth?: number }>) => <Icon size={34} strokeWidth={1.4} />;
@@ -283,14 +305,30 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
       }),
     },
     {
-      id: 'events', name: 'events', sizes: ['w', 'm', 's'], icon: ic(Crosshair), to: '/scout', motion: 'flip',
-      faces: size => ({
-        front: { icon: <TileRadar />, tone: 'dark' },
-        back: {
+      id: 'events', name: 'events', sizes: ['w', 'm', 's'], icon: ic(Crosshair), to: '/scout', motion: competition ? 'flip' : undefined,
+      says: competition ? `${competition.name}, ${compDays! > 0 ? `in ${compDays} day${compDays === 1 ? '' : 's'}` : 'on now'}` : undefined,
+      faces: size => {
+        const logo: Face = {
           icon: <TeamLogo className="pb-m-logo" />,
           kicker: `team ${settings.teamNumber}`, title: size === 'w' ? 'scouting, pits & competitions' : undefined, tone: 'dark',
-        },
-      }),
+        };
+        if (!competition) return { front: logo };
+        const days = compDays!;
+        return {
+          // A countdown to the next competition; "on now" while it runs.
+          front: {
+            kicker: days > 0 ? 'next competition' : 'on now',
+            big: days > 0 ? String(days) : undefined,
+            title: days > 0 ? (days === 1 ? 'day to go' : 'days to go') : competition.name,
+            sub: [
+              days > 0 ? competition.name : competition.location,
+              size === 'w' && days > 0 ? competition.start.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : null,
+            ].filter(Boolean).join(' · ') || undefined,
+            tone: 'dark',
+          },
+          back: logo,
+        };
+      },
     },
     {
       id: 'my-work', name: 'my work', sizes: ['m', 'w', 's'], icon: ic(ListChecks), pivot: 'my work', motion: myOpen[0] ? 'flip' : undefined,
