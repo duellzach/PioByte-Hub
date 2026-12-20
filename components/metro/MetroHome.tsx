@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Bell, BookOpen, CalendarDays, Clock, Crosshair, DollarSign, Kanban, LayoutDashboard, ListChecks,
@@ -124,9 +124,11 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
   const [pivot, setPivot] = useState<Pivot>('start');
   const [dx, setDx] = useState(110);
   const pivotIndex = PIVOTS.indexOf(pivot);
-  const choosePivot = (p: Pivot) => {
+  // Pivots always lie to the right of the current one (they wrap round), so going to one
+  // slides in from the right; only the left arrow key goes back the other way.
+  const choosePivot = (p: Pivot, back = false) => {
     if (p === pivot) return;
-    setDx(PIVOTS.indexOf(p) > pivotIndex ? 110 : -110);
+    setDx(back ? -110 : 110);
     setPivot(p);
   };
 
@@ -479,20 +481,15 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
     window.setTimeout(() => navigate(t.to!), 420);
   };
 
-  // ---- Pivot headers slide so the chosen one sits at the left ----
-  const pivotRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const [shift, setShift] = useState(0);
-  useLayoutEffect(() => {
-    const first = pivotRefs.current[0];
-    const el = pivotRefs.current[pivotIndex];
-    if (first && el) setShift(el.offsetLeft - first.offsetLeft);
-  }, [pivotIndex]);
+  // ---- Pivot headers: the chosen one first, the rest following and wrapping round ----
+  const pivotRefs = useRef<Partial<Record<Pivot, HTMLButtonElement | null>>>({});
+  const pivotOrder = PIVOTS.map((_, i) => PIVOTS[(pivotIndex + i) % PIVOTS.length]);
   const onPivotKey = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     e.preventDefault();
     const next = PIVOTS[(pivotIndex + (e.key === 'ArrowRight' ? 1 : PIVOTS.length - 1)) % PIVOTS.length];
-    choosePivot(next);
-    pivotRefs.current[PIVOTS.indexOf(next)]?.focus();
+    choosePivot(next, e.key === 'ArrowLeft');
+    window.requestAnimationFrame(() => pivotRefs.current[next]?.focus());
   };
 
   const renderFace = (f: Face, which: 'front' | 'back', motion?: 'flip' | 'peek') => (
@@ -522,7 +519,7 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
       <div
         key={t.id}
         data-tile={t.id}
-        className={`pb-m-tile is-${size}${leaving ? ' is-out' : ''}${editing ? ' is-editing' : ''}${onLight ? ' is-onlight' : ''}`}
+        className={`pb-m-tile is-${size}${leaving ? ' is-out' : ''}${editing ? ' is-editing' : ''}${onLight ? ' is-onlight' : ''}${(turned ? back : front)?.cover ? ' has-cover' : ''}`}
         style={{ '--delay': `${delay}ms` } as React.CSSProperties}
       >
         <button
@@ -563,16 +560,23 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
       <div className="pb-m-bgword" aria-hidden="true" style={{ transform: `translateX(${-pivotIndex * 18}vw)` }}>
         {settings.teamName.toLowerCase()}
       </div>
-      <div className="pb-m-brand" style={{ transform: `translateX(${-pivotIndex * 12}px)` }}>
+      <div className="pb-m-brand">
         {settings.teamName} hub · team {settings.teamNumber}
       </div>
-      <div className="pb-m-pivots" role="tablist" aria-label="Home" onKeyDown={onPivotKey} style={{ transform: `translateX(${-shift}px)` }}>
-        {PIVOTS.map((p, i) => (
+      <div
+        key={pivot}
+        className="pb-m-pivots"
+        role="tablist"
+        aria-label="Home"
+        onKeyDown={onPivotKey}
+        style={{ '--dx': `${dx}px` } as React.CSSProperties}
+      >
+        {pivotOrder.map(p => (
           <button
             key={p}
-            ref={el => { pivotRefs.current[i] = el; }}
+            ref={el => { pivotRefs.current[p] = el; }}
             role="tab"
-            id={`pb-m-tab-${i}`}
+            id={`pb-m-tab-${PIVOTS.indexOf(p)}`}
             aria-selected={p === pivot}
             aria-controls="pb-m-panel"
             tabIndex={p === pivot ? 0 : -1}
