@@ -1,25 +1,31 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Bell, BookOpen, Clock, Crosshair, DollarSign, LayoutDashboard,
-  Megaphone, Settings, ShieldCheck, Users,
+  Bell, BookOpen, CalendarDays, Clock, Crosshair, DollarSign, Kanban, LayoutDashboard, ListChecks,
+  Maximize2, Megaphone, Pin, PinOff, Settings, ShieldCheck, Users,
 } from 'lucide-react';
 import Home from '../Home';
+import TeamLogo from '../TeamLogo';
 import type { AppState, Announcement, Task } from '../../types';
 import { Role, TaskStatus } from '../../types';
 import { useTeamSettings } from '../../contexts/TeamSettingsContext';
+import { api } from '../../services/api';
 import { onLiveBoard } from '../../utils/tasks';
 import { presentEntries } from '../../utils/presence';
 import { parseLocalDate } from '../../utils/dates';
 import { hasAnyRole } from '../../shared/roles';
 import { SOCIAL_SUBMIT_ROLES } from '../../shared/social';
 import { prefersReducedMotion } from '../../utils/appStyle';
+import { TileBars, TileClock, TileMosaic, TileProgress, TileRadar, TileRing, TileStack } from './tileArt';
 
 /**
- * Metro mode's Home (utils/appStyle.ts): a Start screen of live tiles that flip in 3D and
- * turnstile out round the grid's left edge before navigating, with three pivots — start,
- * my work, and feed (the classic Home, re-skinned, so nothing Home does is lost).
- * Reads the same AppState as Home; everything is derived on the client.
+ * Metro mode's Home (utils/appStyle.ts): a Start screen of live tiles, with three pivots —
+ * start, my work, and feed (the classic Home, re-skinned, so nothing Home does is lost).
+ *
+ * Tiles show charts, people and pictures drawn from the same AppState Home reads; they flip
+ * or peek to a second face, tilt toward where they're pressed, and turnstile out round the
+ * grid's left edge before navigating. "Customize" resizes and unpins tiles; the layout is a
+ * per-browser preference (localStorage `piobyte_metro_tiles`), like the Metro switch itself.
  */
 interface MetroHomeProps {
   state: AppState;
@@ -32,17 +38,31 @@ interface MetroHomeProps {
 }
 
 type Size = 's' | 'm' | 'w';
-type Face = { kicker?: string; big?: string; title?: string; sub?: string; icon?: React.ReactNode; tone?: 'alt' | 'dark' | 'warn' };
+type Face = {
+  kicker?: string; big?: string; title?: string; sub?: string;
+  /** A centred icon or picture behind the text. */
+  icon?: React.ReactNode;
+  /** A chart or picture that takes the tile's free middle. */
+  art?: React.ReactNode;
+  /** Art that covers the whole face (people mosaic). */
+  cover?: React.ReactNode;
+  tone?: 'alt' | 'dark' | 'warn';
+};
 interface TileSpec {
   id: string;
   name: string;
-  size: Size;
-  /** A route to open, or a pivot of this screen to switch to. */
+  /** Sizes this tile can take; the first is its default. */
+  sizes: Size[];
+  /** The small (1x1) face: an icon. */
+  icon: React.ReactNode;
   to?: string;
   pivot?: Pivot;
-  front: Face;
-  back?: Face;
+  /** How the second face shows: turn over (flip) or slide up (peek). */
+  motion?: 'flip' | 'peek';
   count?: number;
+  /** Words for a screen reader: what the tile currently says. */
+  says?: string;
+  faces: (size: Size) => { front: Face; back?: Face };
 }
 
 const PIVOTS = ['start', 'my work', 'feed'] as const;
@@ -51,6 +71,23 @@ type Pivot = (typeof PIVOTS)[number];
 const STATUS_ORDER: Record<string, number> = {
   [TaskStatus.Blocked]: 0, [TaskStatus.InProgress]: 1, [TaskStatus.NotStarted]: 2, [TaskStatus.Backlog]: 3,
 };
+const DAY = 86400000;
+
+// ---- Saved layout (sizes + unpinned tiles), per browser ----
+const LAYOUT_KEY = 'piobyte_metro_tiles';
+type TileLayout = { sizes: Record<string, Size>; hidden: string[] };
+function readLayout(): TileLayout {
+  try {
+    const v = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}');
+    return { sizes: v && typeof v.sizes === 'object' ? v.sizes : {}, hidden: Array.isArray(v?.hidden) ? v.hidden : [] };
+  } catch { return { sizes: {}, hidden: [] }; }
+}
+function writeLayout(l: TileLayout) {
+  try {
+    if (!Object.keys(l.sizes).length && !l.hidden.length) localStorage.removeItem(LAYOUT_KEY);
+    else localStorage.setItem(LAYOUT_KEY, JSON.stringify(l));
+  } catch { /* storage off: keep it for this visit */ }
+}
 
 function ago(ts: number): string {
   const m = Math.max(0, Math.round((Date.now() - ts) / 60000));
@@ -87,14 +124,23 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
     setPivot(p);
   };
 
-  // ---- Numbers the tiles show ----
+  // The next event this person can sign up for (the calendar tile's back).
+  const [nextEvent, setNextEvent] = useState<any | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.events.myUpcoming().then(list => { if (live) setNextEvent(list?.[0] ?? null); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+
+  // ---- Numbers and series the tiles draw ----
   const live = useMemo(() => onLiveBoard(state.tasks, state.projects), [state.tasks, state.projects]);
   const usersById = useMemo(() => new Map(state.users.map(u => [u.id, u])), [state.users]);
   const projectsById = useMemo(() => new Map(state.projects.map(p => [p.id, p])), [state.projects]);
-  const inProgress = live.filter(t => t.status === TaskStatus.InProgress);
-  const blocked = live.filter(t => t.status === TaskStatus.Blocked);
+  const byStatus = (s: TaskStatus) => live.filter(t => t.status === s);
+  const inProgress = byStatus(TaskStatus.InProgress);
+  const blocked = byStatus(TaskStatus.Blocked);
   const activeProjects = state.projects.filter(p => !p.archived && p.showInWarRoom !== false);
-  const myTasks = useMemo(
+  const myOpen = useMemo(
     () => live
       .filter(t => user && t.assignees.includes(user.id) && t.status !== TaskStatus.Complete)
       .sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9)),
@@ -104,99 +150,229 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
     .filter(n => n.toUserId === user?.id && !n.read)
     .sort((a, b) => b.timestamp - a.timestamp);
   const here = presentEntries(state.timeEntries);
+  const hereNames = here.map(e => usersById.get(e.userId)?.name).filter((n): n is string => !!n);
   const amHere = here.some(e => e.userId === user?.id);
-  const startOfWeek = useMemo(() => {
-    const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - d.getDay()); return d.getTime();
-  }, []);
+  const members = state.users.filter(u => !u.archived && !(u.roles as string[]).includes('Guest'));
+
+  const today0 = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }, []);
+  const startOfWeek = today0 - new Date(today0).getDay() * DAY;
+  // Effort points finished on each of the last 7 days, oldest first.
+  const week = useMemo(() => {
+    const pts = Array(7).fill(0);
+    for (const t of live) {
+      if (t.status !== TaskStatus.Complete || !t.completedAt) continue;
+      const back = Math.floor((today0 + DAY - 1 - t.completedAt) / DAY);
+      if (back >= 0 && back < 7) pts[6 - back] += t.effort || 0;
+    }
+    return pts;
+  }, [live, today0]);
+  const weekLabels = Array.from({ length: 7 }, (_, i) =>
+    new Date(today0 - (6 - i) * DAY).toLocaleDateString([], { weekday: 'narrow' }));
   const weeklyEffort = live.reduce((acc, t) =>
     t.status === TaskStatus.Complete && t.completedAt && t.completedAt >= startOfWeek ? acc + (t.effort || 0) : acc, 0);
+  const myDoneThisWeek = live.filter(t =>
+    user && t.assignees.includes(user.id) && t.status === TaskStatus.Complete && (t.completedAt ?? 0) >= startOfWeek).length;
+  const projectRows = activeProjects
+    .map(p => {
+      const ts = live.filter(t => t.projectId === p.id);
+      return { label: p.name, value: ts.length ? ts.filter(t => t.status === TaskStatus.Complete).length / ts.length : 0, n: ts.length };
+    })
+    .filter(r => r.n > 0)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 3);
+  const statusParts = [
+    { label: 'Done', value: byStatus(TaskStatus.Complete).length, color: 'rgba(255,255,255,1)' },
+    { label: 'Doing', value: inProgress.length, color: 'rgba(255,255,255,.7)' },
+    { label: 'To do', value: byStatus(TaskStatus.NotStarted).length + byStatus(TaskStatus.Backlog).length, color: 'rgba(255,255,255,.35)' },
+    { label: 'Blocked', value: blocked.length, color: '#f0a30a' },
+  ];
+  const deptParts = settings.departments.map(d => ({
+    label: d.name, color: d.color, value: inProgress.filter(t => t.departments.includes(d.name as any)).length,
+  }));
   const latest = useMemo(
     () => [...state.announcements]
       .filter(a => a.scope === 'Global' || (a.targetDepartment && user?.departments.includes(a.targetDepartment)))
       .sort((a, b) => b.timestamp - a.timestamp)[0],
     [state.announcements, user],
   );
-  const members = state.users.filter(u => !u.archived);
   const today = new Date();
+  const eventDate = nextEvent?.startDate ? parseLocalDate(nextEvent.startDate) : null;
 
-  const tiles: TileSpec[] = [
+  const ic = (Icon: React.ComponentType<{ size?: number; strokeWidth?: number }>) => <Icon size={34} strokeWidth={1.4} />;
+
+  const allTiles: TileSpec[] = [
     {
-      id: 'boards', name: 'boards', size: 'w', to: '/boards',
-      front: { kicker: 'in progress', big: String(inProgress.length), sub: `${blocked.length} blocked · ${activeProjects.length} projects` },
-      back: blocked[0]
-        ? { kicker: 'blocked', title: blocked[0].title, sub: blocked[0].blockedReason || projectsById.get(blocked[0].projectId)?.name, tone: 'warn' }
-        : inProgress[0] ? { kicker: 'now building', title: inProgress[0].title, sub: projectsById.get(inProgress[0].projectId)?.name } : undefined,
+      id: 'boards', name: 'boards', sizes: ['w', 'm', 's'], icon: ic(Kanban), to: '/boards', motion: 'flip',
+      says: `${inProgress.length} in progress, ${blocked.length} blocked`,
+      faces: size => ({
+        front: {
+          kicker: 'in progress', big: String(inProgress.length),
+          art: <TileStack parts={statusParts} legend={size === 'w'} />,
+          sub: size === 'w' ? `${blocked.length} blocked · ${activeProjects.length} projects` : undefined,
+        },
+        back: blocked[0]
+          ? { kicker: `blocked · ${blocked.length}`, title: blocked[0].title, sub: blocked[0].blockedReason || projectsById.get(blocked[0].projectId)?.name, tone: 'warn' }
+          : { kicker: 'by department', art: <TileStack parts={deptParts} legend />, tone: 'dark' },
+      }),
     },
     {
-      id: 'calendar', name: 'calendar', size: 'm', to: '/calendar',
-      front: { big: String(today.getDate()), title: today.toLocaleDateString([], { weekday: 'long' }), sub: today.toLocaleDateString([], { month: 'long' }) },
-    },
-    { id: 'notifications', name: 'notifications', size: 's', pivot: 'my work', front: { icon: <Bell size={30} strokeWidth={1.5} /> }, count: myUnread.length },
-    { id: 'team', name: 'team', size: 's', to: '/team', front: { icon: <Users size={30} strokeWidth={1.5} /> } },
-    { id: 'resources', name: 'resources', size: 's', to: '/resources', front: { icon: <BookOpen size={30} strokeWidth={1.5} /> } },
-    { id: 'certs', name: 'certifications', size: 's', to: '/certifications', front: { icon: <ShieldCheck size={30} strokeWidth={1.5} /> } },
-    {
-      id: 'feed', name: 'announcements', size: 'w', pivot: 'feed',
-      front: latest
-        ? { kicker: latest.scope === 'Global' ? 'team' : (latest.targetDepartment || '').toLowerCase(), title: latest.text, tone: 'alt' }
-        : { kicker: 'announcements', title: 'Nothing posted yet', tone: 'alt' },
-      back: latest ? { title: usersById.get(latest.authorId)?.name || 'Team', sub: ago(latest.timestamp), tone: 'alt' } : undefined,
+      id: 'calendar', name: 'calendar', sizes: ['m', 'w', 's'], icon: ic(CalendarDays), to: '/calendar', motion: nextEvent ? 'flip' : undefined,
+      says: nextEvent ? `next: ${nextEvent.title}` : undefined,
+      faces: size => ({
+        front: { big: String(today.getDate()), title: today.toLocaleDateString([], { weekday: 'long' }), sub: today.toLocaleDateString([], { month: 'long' }) },
+        back: nextEvent ? {
+          kicker: eventDate ? eventDate.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : 'next up',
+          title: nextEvent.title,
+          sub: [nextEvent.startTime, size === 'w' ? nextEvent.location : null].filter(Boolean).join(' · ') || undefined,
+          tone: 'alt',
+        } : undefined,
+      }),
     },
     {
-      id: 'war-room', name: 'war room', size: 'm', to: '/war-room',
-      front: { big: String(weeklyEffort), title: 'points this week' },
-      back: { icon: <LayoutDashboard size={44} strokeWidth={1.25} />, sub: `${activeProjects.length} projects on the board` },
+      id: 'notifications', name: 'notifications', sizes: ['s', 'm'], icon: <Bell size={30} strokeWidth={1.5} className={myUnread.length ? 'pb-m-ring-bell' : ''} />,
+      pivot: 'my work', count: myUnread.length, motion: myUnread[0] ? 'peek' : undefined,
+      faces: () => ({
+        front: { icon: <Bell size={48} strokeWidth={1.2} className={myUnread.length ? 'pb-m-ring-bell' : ''} /> },
+        back: myUnread[0] ? { kicker: usersById.get(myUnread[0].fromUserId)?.name || 'team', title: myUnread[0].message } : undefined,
+      }),
     },
     {
-      id: 'time', name: 'time', size: 'm', to: '/time',
-      front: { big: String(here.length), title: here.length === 1 ? 'person here now' : 'people here now' },
-      back: { icon: <Clock size={44} strokeWidth={1.25} />, sub: amHere ? "you're checked in" : 'tap to check in' },
+      id: 'team', name: 'people', sizes: ['m', 'w', 's'], icon: ic(Users), to: '/team',
+      says: `${members.length} members`,
+      faces: size => ({
+        front: { cover: <TileMosaic names={members.map(m => m.name)} cols={size === 'w' ? 6 : 3} rows={3} /> },
+      }),
+    },
+    { id: 'resources', name: 'resources', sizes: ['s', 'm'], icon: ic(BookOpen), to: '/resources', faces: () => ({ front: { icon: <BookOpen size={52} strokeWidth={1.1} /> } }) },
+    { id: 'certs', name: 'certifications', sizes: ['s', 'm'], icon: ic(ShieldCheck), to: '/certifications', faces: () => ({ front: { icon: <ShieldCheck size={52} strokeWidth={1.1} /> } }) },
+    {
+      id: 'feed', name: 'announcements', sizes: ['w', 'm', 's'], icon: ic(Megaphone), pivot: 'feed', motion: latest ? 'peek' : undefined,
+      says: latest?.text,
+      faces: () => ({
+        front: latest
+          ? { kicker: latest.scope === 'Global' ? 'whole team' : (latest.targetDepartment || '').toLowerCase(), title: latest.text, tone: 'alt', icon: <Megaphone size={110} strokeWidth={.8} className="pb-m-watermark" /> }
+          : { kicker: 'announcements', title: 'Nothing posted yet', tone: 'alt' },
+        back: latest ? {
+          kicker: 'posted by', title: usersById.get(latest.authorId)?.name || 'Team',
+          sub: `${ago(latest.timestamp)}${latest.comments?.length ? ` · ${latest.comments.length} comment${latest.comments.length === 1 ? '' : 's'}` : ''}`,
+          tone: 'alt',
+        } : undefined,
+      }),
     },
     {
-      id: 'events', name: 'events', size: 'w', to: '/scout',
-      front: { icon: <Crosshair size={56} strokeWidth={1.1} />, tone: 'dark' },
-      back: { kicker: `team ${settings.teamNumber}`, title: 'scouting, pits & competitions', tone: 'dark' },
+      id: 'war-room', name: 'war room', sizes: ['m', 'w', 's'], icon: ic(LayoutDashboard), to: '/war-room', motion: projectRows.length ? 'flip' : undefined,
+      says: `${weeklyEffort} points this week`,
+      faces: size => ({
+        front: {
+          kicker: 'points this week', big: String(weeklyEffort),
+          art: <TileBars values={week} labels={size === 'w' ? weekLabels : undefined} />,
+        },
+        back: projectRows.length ? { kicker: 'projects', art: <TileProgress rows={projectRows.slice(0, size === 'w' ? 3 : 2)} /> } : undefined,
+      }),
     },
     {
-      id: 'my-work', name: 'my work', size: 'm', pivot: 'my work',
-      front: { big: String(myTasks.length), title: myTasks.length === 1 ? 'task on you' : 'tasks on you', tone: 'alt' },
-      back: myTasks[0] ? { kicker: myTasks[0].status.toLowerCase(), title: myTasks[0].title, tone: 'alt' } : undefined,
+      id: 'time', name: 'time', sizes: ['m', 'w', 's'], icon: ic(Clock), to: '/time', motion: hereNames.length ? 'flip' : undefined,
+      says: `${here.length} here now`,
+      faces: size => ({
+        front: {
+          icon: <TileClock />,
+          kicker: amHere ? "you're checked in" : 'not checked in',
+          sub: `${here.length} here now`,
+        },
+        back: hereNames.length ? { cover: <TileMosaic names={hereNames} cols={size === 'w' ? 6 : 3} rows={3} live={false} />, tone: 'alt' } : undefined,
+      }),
     },
-    ...(canUseSocial ? [{ id: 'social', name: 'social', size: 's' as Size, to: '/social', front: { icon: <Megaphone size={30} strokeWidth={1.5} /> } }] : []),
-    ...(isCoach ? [{ id: 'fundraising', name: 'fundraising', size: 's' as Size, to: '/fundraising', front: { icon: <DollarSign size={30} strokeWidth={1.5} /> } }] : []),
-    ...(isCoachOrCaptain ? [{ id: 'control', name: 'control panel', size: 's' as Size, to: '/control-panel', front: { icon: <Settings size={30} strokeWidth={1.5} /> } }] : []),
+    {
+      id: 'events', name: 'events', sizes: ['w', 'm', 's'], icon: ic(Crosshair), to: '/scout', motion: 'flip',
+      faces: size => ({
+        front: { icon: <TileRadar />, tone: 'dark' },
+        back: {
+          icon: <TeamLogo className="pb-m-logo" />,
+          kicker: `team ${settings.teamNumber}`, title: size === 'w' ? 'scouting, pits & competitions' : undefined, tone: 'dark',
+        },
+      }),
+    },
+    {
+      id: 'my-work', name: 'my work', sizes: ['m', 'w', 's'], icon: ic(ListChecks), pivot: 'my work', motion: myOpen[0] ? 'flip' : undefined,
+      says: `${myOpen.length} tasks on you`,
+      faces: size => ({
+        front: {
+          art: (
+            <TileRing value={myDoneThisWeek + myOpen.length ? myDoneThisWeek / (myDoneThisWeek + myOpen.length) : 0}>
+              <b>{myOpen.length}</b><span>open</span>
+            </TileRing>
+          ),
+          sub: size === 'w' ? `${myDoneThisWeek} done this week` : undefined,
+          tone: 'alt',
+        },
+        back: myOpen[0] ? { kicker: myOpen[0].status.toLowerCase(), title: myOpen[0].title, sub: dueLabel(myOpen[0]) ?? undefined, tone: myOpen[0].status === TaskStatus.Blocked ? 'warn' : 'alt' } : undefined,
+      }),
+    },
+    ...(canUseSocial ? [{ id: 'social', name: 'social', sizes: ['s', 'm'] as Size[], icon: ic(Megaphone), to: '/social', faces: () => ({ front: { icon: <Megaphone size={52} strokeWidth={1.1} /> } }) }] : []),
+    ...(isCoach ? [{ id: 'fundraising', name: 'fundraising', sizes: ['s', 'm'] as Size[], icon: ic(DollarSign), to: '/fundraising', faces: () => ({ front: { icon: <DollarSign size={52} strokeWidth={1.1} /> } }) }] : []),
+    ...(isCoachOrCaptain ? [{ id: 'control', name: 'control panel', sizes: ['s', 'm'] as Size[], icon: ic(Settings), to: '/control-panel', faces: () => ({ front: { icon: <Settings size={52} strokeWidth={1.1} className="pb-m-spin" /> } }) }] : []),
   ];
+
+  // ---- Customize: sizes and unpinned tiles ----
+  const [layout, setLayout] = useState<TileLayout>(readLayout);
+  const [editing, setEditing] = useState(false);
+  const updateLayout = (f: (l: TileLayout) => TileLayout) => setLayout(l => { const n = f(l); writeLayout(n); return n; });
+  const sizeOf = (t: TileSpec): Size => (t.sizes.includes(layout.sizes[t.id]) ? layout.sizes[t.id] : t.sizes[0]);
+  const cycleSize = (t: TileSpec) => updateLayout(l => {
+    const next = t.sizes[(t.sizes.indexOf(sizeOf(t)) + 1) % t.sizes.length];
+    const sizes = { ...l.sizes };
+    if (next === t.sizes[0]) delete sizes[t.id]; else sizes[t.id] = next;
+    return { ...l, sizes };
+  });
+  const unpin = (id: string) => updateLayout(l => ({ ...l, hidden: [...l.hidden.filter(h => h !== id), id] }));
+  const pin = (id: string) => updateLayout(l => ({ ...l, hidden: l.hidden.filter(h => h !== id) }));
+  const tiles = allTiles.filter(t => !layout.hidden.includes(t.id));
+  const unpinned = allTiles.filter(t => layout.hidden.includes(t.id));
 
   // Small tiles travel in fours, as one medium-sized cell.
   type Cell = { kind: 'tile'; tile: TileSpec } | { kind: 'quad'; tiles: TileSpec[] };
   const cells: Cell[] = [];
   let pending: TileSpec[] = [];
   for (const t of tiles) {
-    if (t.size !== 's') { cells.push({ kind: 'tile', tile: t }); continue; }
+    if (sizeOf(t) !== 's') { cells.push({ kind: 'tile', tile: t }); continue; }
     pending.push(t);
     if (pending.length === 4) { cells.push({ kind: 'quad', tiles: pending }); pending = []; }
   }
   if (pending.length) cells.push({ kind: 'quad', tiles: pending });
 
-  // ---- Live tiles: every few seconds one tile with a back flips over ----
-  const flippable = tiles.filter(t => t.back).map(t => t.id).join(',');
+  // ---- Live tiles: every few seconds one tile with a second face turns or peeks ----
+  const moving = tiles.filter(t => t.motion && sizeOf(t) !== 's').map(t => t.id).join(',');
   const [flipped, setFlipped] = useState<Record<string, boolean>>({});
   useEffect(() => {
-    if (pivot !== 'start' || prefersReducedMotion()) return;
-    const ids = flippable.split(',').filter(Boolean);
+    if (pivot !== 'start' || editing || prefersReducedMotion()) return;
+    const ids = moving.split(',').filter(Boolean);
     if (!ids.length) return;
     let i = 0;
     const timer = window.setInterval(() => {
       const id = ids[(i++ * 7 + 3) % ids.length];
       setFlipped(f => ({ ...f, [id]: !f[id] }));
-    }, 2600);
+    }, 2400);
     return () => window.clearInterval(timer);
-  }, [pivot, flippable]);
+  }, [pivot, editing, moving]);
+
+  // ---- Press: the tile tilts toward the finger ----
+  const tilt = (e: React.PointerEvent<HTMLElement>) => {
+    if (prefersReducedMotion() || editing) return;
+    const el = e.currentTarget.parentElement as HTMLElement;
+    const r = el.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width - 0.5;
+    const y = (e.clientY - r.top) / r.height - 0.5;
+    el.style.setProperty('--tx', `${(-y * 14).toFixed(1)}deg`);
+    el.style.setProperty('--ty', `${(x * 14).toFixed(1)}deg`);
+    el.classList.add('is-pressed');
+  };
+  const untilt = (e: React.PointerEvent<HTMLElement>) => e.currentTarget.parentElement?.classList.remove('is-pressed');
 
   // ---- Turnstile out, then go ----
   const gridRef = useRef<HTMLDivElement>(null);
   const [leaving, setLeaving] = useState(false);
   const open = (t: TileSpec) => {
+    if (editing) { cycleSize(t); return; }
     if (t.pivot) { choosePivot(t.pivot); return; }
     if (!t.to || leaving) return;
     const grid = gridRef.current;
@@ -229,36 +405,64 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
     pivotRefs.current[PIVOTS.indexOf(next)]?.focus();
   };
 
-  const renderFace = (f: Face, back = false) => (
-    <div className={`pb-m-side${back ? ' pb-m-back' : ''}${f.tone ? ` is-${f.tone}` : ''}`}>
+  const renderFace = (f: Face, which: 'front' | 'back', motion?: 'flip' | 'peek') => (
+    <div className={`pb-m-side${which === 'back' ? (motion === 'peek' ? ' pb-m-under' : ' pb-m-back') : ''}${f.tone ? ` is-${f.tone}` : ''}${f.art ? ' has-art' : ''}`}>
+      {f.cover && <div className="pb-m-cover">{f.cover}</div>}
       {f.icon && <div className="pb-m-icon">{f.icon}</div>}
       {f.kicker && <div className="pb-m-kicker">{f.kicker}</div>}
       {f.big && <div className="pb-m-big">{f.big}</div>}
+      {f.art && <div className="pb-m-art">{f.art}</div>}
       {f.title && <div className="pb-m-title">{f.title}</div>}
       {f.sub && <div className="pb-m-sub">{f.sub}</div>}
     </div>
   );
   let order = 0;
   const renderTile = (t: TileSpec) => {
+    const size = sizeOf(t);
     const delay = (order++) * 35;
-    const label = [t.name, t.count ? `${t.count} new` : '', t.front.big && t.front.title ? `${t.front.big} ${t.front.title}` : ''].filter(Boolean).join(', ');
+    const { front, back } = size === 's' ? { front: { icon: t.icon } as Face, back: undefined } : t.faces(size);
+    const motion = back ? t.motion ?? 'flip' : undefined;
+    const turned = !!(back && flipped[t.id]);
+    const label = editing
+      ? `${t.name}: ${size === 's' ? 'small' : size === 'm' ? 'medium' : 'wide'}. Press to resize.`
+      : [t.name, t.count ? `${t.count} new` : '', t.says].filter(Boolean).join(', ');
     return (
-      <button
+      <div
         key={t.id}
-        type="button"
         data-tile={t.id}
-        aria-label={label}
-        className={`pb-m-tile is-${t.size}${leaving ? ' is-out' : ''}`}
+        className={`pb-m-tile is-${size}${leaving ? ' is-out' : ''}${editing ? ' is-editing' : ''}`}
         style={{ '--delay': `${delay}ms` } as React.CSSProperties}
-        onClick={() => open(t)}
       >
-        <div className="pb-m-card" style={{ transform: flipped[t.id] ? 'rotateX(180deg)' : undefined }}>
-          {renderFace(t.front)}
-          {t.back && renderFace(t.back, true)}
-        </div>
-        <span className="pb-m-name" aria-hidden="true">{t.name}</span>
-        {!!t.count && <span className="pb-m-count" aria-hidden="true">{t.count}</span>}
-      </button>
+        <button
+          type="button"
+          className="pb-m-hit"
+          aria-label={label}
+          onClick={() => open(t)}
+          onPointerDown={tilt}
+          onPointerUp={untilt}
+          onPointerLeave={untilt}
+          onPointerCancel={untilt}
+        >
+          <div className={`pb-m-card${motion === 'peek' ? ' is-peek' : ''}${turned ? ' is-turned' : ''}`}>
+            {renderFace(front, 'front')}
+            {back && renderFace(back, 'back', motion)}
+          </div>
+          {size !== 's' && <span className="pb-m-name" aria-hidden="true">{t.name}</span>}
+          {!!t.count && <span className="pb-m-count" aria-hidden="true">{t.count}</span>}
+        </button>
+        {editing && (
+          <>
+            <button type="button" className="pb-m-edit is-unpin" aria-label={`Unpin ${t.name}`} title="Unpin" onClick={() => unpin(t.id)}>
+              <PinOff size={14} />
+            </button>
+            {t.sizes.length > 1 && (
+              <button type="button" className="pb-m-edit is-resize" aria-label={`Resize ${t.name}`} title="Resize" onClick={() => cycleSize(t)}>
+                <Maximize2 size={14} />
+              </button>
+            )}
+          </>
+        )}
+      </div>
     );
   };
 
@@ -290,11 +494,36 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
       <div id="pb-m-panel" role="tabpanel" aria-labelledby={`pb-m-tab-${pivotIndex}`} className="pb-m-panel">
         <div key={pivot} className="pb-m-st" style={{ '--dx': `${dx}px` } as React.CSSProperties}>
           {pivot === 'start' && (
-            <div className="pb-m-tiles" ref={gridRef}>
-              {cells.map((c, i) => c.kind === 'tile'
-                ? renderTile(c.tile)
-                : <div key={`q${i}`} className="pb-m-quad">{c.tiles.map(renderTile)}</div>)}
-            </div>
+            <>
+              <div className="pb-m-tiles" ref={gridRef}>
+                {cells.map((c, i) => c.kind === 'tile'
+                  ? renderTile(c.tile)
+                  : <div key={`q${i}`} className="pb-m-quad">{c.tiles.map(renderTile)}</div>)}
+              </div>
+              <div className="pb-m-tools">
+                <button type="button" className="pb-m-button" onClick={() => setEditing(e => !e)} aria-pressed={editing}>
+                  {editing ? 'done' : 'customize'}
+                </button>
+                {editing && <span className="pb-m-hint">Press a tile to resize it, or unpin it.</span>}
+                {editing && (layout.hidden.length > 0 || Object.keys(layout.sizes).length > 0) && (
+                  <button type="button" className="pb-m-link" onClick={() => updateLayout(() => ({ sizes: {}, hidden: [] }))}>reset layout</button>
+                )}
+              </div>
+              {editing && unpinned.length > 0 && (
+                <div className="pb-m-unpinned">
+                  <h2 className="pb-m-h2">unpinned</h2>
+                  <div className="pb-m-pinlist">
+                    {unpinned.map(t => (
+                      <button key={t.id} type="button" className="pb-m-pinback" onClick={() => pin(t.id)} aria-label={`Pin ${t.name} to start`}>
+                        <span className="pb-m-chip is-lit">{t.icon}</span>
+                        <span>{t.name}</span>
+                        <Pin size={14} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
           {pivot === 'my work' && (
@@ -321,25 +550,31 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
                 </>
               )}
               <h2 className="pb-m-h2" style={myUnread.length ? undefined : { marginTop: 0 }}>on you</h2>
-              {myTasks.length === 0
+              {myOpen.length === 0
                 ? <p className="pb-m-empty">Nothing assigned to you right now.</p>
                 : (
                   <ul className="pb-m-list">
-                    {myTasks.map(t => (
-                      <li key={t.id}>
-                        <button type="button" className="pb-m-row" onClick={() => onTaskClick(t)}>
-                          <span className={`pb-m-chip${t.status === TaskStatus.Blocked ? ' is-warn' : t.status === TaskStatus.InProgress ? ' is-lit' : ''}`} title="Effort points">
-                            {t.effort ?? '–'}
-                          </span>
-                          <span className="pb-m-rowtext">
-                            <span className="pb-m-rowtitle">{t.title}</span>
-                            <span className="pb-m-rowsub">
-                              {[projectsById.get(t.projectId)?.name, t.status.toLowerCase(), dueLabel(t)].filter(Boolean).join(' · ')}
+                    {myOpen.map(t => {
+                      const done = t.successCriteria?.length ? t.successCriteria.filter(c => c.completed).length / t.successCriteria.length : null;
+                      return (
+                        <li key={t.id}>
+                          <button type="button" className="pb-m-row" onClick={() => onTaskClick(t)}>
+                            <span className={`pb-m-chip${t.status === TaskStatus.Blocked ? ' is-warn' : t.status === TaskStatus.InProgress ? ' is-lit' : ''}`} title="Effort points">
+                              {t.effort ?? '–'}
                             </span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
+                            <span className="pb-m-rowtext">
+                              <span className="pb-m-rowtitle">{t.title}</span>
+                              <span className="pb-m-rowsub">
+                                {[projectsById.get(t.projectId)?.name, t.status.toLowerCase(), dueLabel(t)].filter(Boolean).join(' · ')}
+                              </span>
+                              {done !== null && (
+                                <span className="pb-m-rowbar" title={`${Math.round(done * 100)}% of success criteria met`}><b style={{ width: `${done * 100}%` }} /></span>
+                              )}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
             </>
