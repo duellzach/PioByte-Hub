@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { useNavigate } from 'react-router-dom';
 import {
   Bell, BookOpen, CalendarDays, Clock, Crosshair, DollarSign, Kanban, LayoutDashboard, ListChecks,
-  Maximize2, Megaphone, Pin, PinOff, Settings, ShieldCheck, Users,
+  ClipboardCheck, Maximize2, Megaphone, Pin, PinOff, Settings, ShieldCheck, SlidersHorizontal, Users,
 } from 'lucide-react';
 import Home from '../Home';
 import TeamLogo from '../TeamLogo';
@@ -16,6 +16,7 @@ import { parseLocalDate } from '../../utils/dates';
 import { hasAnyRole } from '../../shared/roles';
 import { SOCIAL_SUBMIT_ROLES } from '../../shared/social';
 import { prefersReducedMotion } from '../../utils/appStyle';
+import MetroSettings from './MetroSettings';
 import { TileBars, TileClock, TileMosaic, TileProgress, TileRing, TileStack } from './tileArt';
 
 /**
@@ -35,6 +36,9 @@ interface MetroHomeProps {
   onUpdateAnnouncement: (ann: Announcement) => void;
   onDeleteAnnouncement: (annId: string) => void;
   onNotify: (taskId: string, toUserId: string, message: string) => void;
+  /** The app's light/dark switch, for the settings pivot. */
+  darkMode?: boolean;
+  onToggleDarkMode?: () => void;
 }
 
 type Size = 's' | 'm' | 'w';
@@ -65,7 +69,7 @@ interface TileSpec {
   faces: (size: Size) => { front: Face; back?: Face };
 }
 
-const PIVOTS = ['start', 'my work', 'feed'] as const;
+const PIVOTS = ['start', 'my work', 'feed', 'settings'] as const;
 type Pivot = (typeof PIVOTS)[number];
 
 const STATUS_ORDER: Record<string, number> = {
@@ -114,6 +118,8 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
   const isCoach = roles.includes(Role.Coach);
   const isCoachOrCaptain = isCoach || roles.includes(Role.TeamCaptain);
   const canUseSocial = hasAnyRole(roles, SOCIAL_SUBMIT_ROLES);
+  // Who approves what (the same rules the pages and the server use).
+  const approvesCerts = hasAnyRole(roles, [Role.Coach, Role.TeamCaptain, Role.Trainer, Role.DepartmentHead]);
 
   const [pivot, setPivot] = useState<Pivot>('start');
   const [dx, setDx] = useState(110);
@@ -152,6 +158,21 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
     }).catch(() => {});
     return () => { live = false; };
   }, []);
+
+  // Queues waiting on this person: cert requests (coach/captain/trainer/dept head), and for
+  // coaches unverified fundraising and social posts submitted for approval.
+  const [queues, setQueues] = useState<{ certs?: number; funds?: number; social?: number }>({});
+  useEffect(() => {
+    let live = true;
+    const count = (p: Promise<any[]>, key: 'certs' | 'funds' | 'social') =>
+      p.then(list => { if (live && Array.isArray(list)) setQueues(q => ({ ...q, [key]: list.length })); }).catch(() => {});
+    if (approvesCerts) count(api.certRequests.getAll({ statuses: ['pending'] }), 'certs');
+    if (isCoach) {
+      count(api.fundraising.list({ status: 'pending' }), 'funds');
+      if (canUseSocial) count(api.social.list('queue'), 'social');
+    }
+    return () => { live = false; };
+  }, [approvesCerts, isCoach, canUseSocial]);
 
   // ---- Numbers and series the tiles draw ----
   const live = useMemo(() => onLiveBoard(state.tasks, state.projects), [state.tasks, state.projects]);
@@ -217,6 +238,14 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
     [state.announcements, user],
   );
   const today = new Date();
+  const timePending = state.timeEntries.filter(e => e.status === 'pending_check_in' || e.status === 'pending_check_out').length;
+  const approvals = [
+    ...(isCoach ? [{ id: 'time', label: 'time check-ins', n: timePending, to: '/time' }] : []),
+    ...(approvesCerts ? [{ id: 'certs', label: 'certification requests', n: queues.certs ?? 0, to: '/certifications' }] : []),
+    ...(isCoach ? [{ id: 'funds', label: 'fundraising to verify', n: queues.funds ?? 0, to: '/fundraising' }] : []),
+    ...(isCoach && canUseSocial ? [{ id: 'social', label: 'social posts', n: queues.social ?? 0, to: '/social' }] : []),
+  ];
+  const approvalTotal = approvals.reduce((a, r) => a + r.n, 0);
   const compDays = competition ? Math.max(0, Math.round((competition.start.getTime() - today0) / DAY)) : null;
   const eventDate = nextEvent?.startDate ? parseLocalDate(nextEvent.startDate) : null;
 
@@ -346,6 +375,29 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
         back: myOpen[0] ? { kicker: myOpen[0].status.toLowerCase(), title: myOpen[0].title, sub: dueLabel(myOpen[0]) ?? undefined, tone: myOpen[0].status === TaskStatus.Blocked ? 'warn' : 'alt' } : undefined,
       }),
     },
+    ...(approvals.length ? [{
+      id: 'approvals', name: 'approvals', sizes: ['m', 'w', 's'] as Size[], icon: ic(ClipboardCheck), pivot: 'my work' as Pivot,
+      count: approvalTotal, says: `${approvalTotal} waiting for you to approve`,
+      faces: (size: Size) => ({
+        front: {
+          kicker: approvalTotal ? 'waiting on you' : 'approvals',
+          big: String(approvalTotal),
+          title: approvalTotal ? undefined : 'all caught up',
+          art: approvalTotal ? (
+            <div className="pb-m-qlist">
+              {approvals.filter(r => r.n > 0 || size === 'w').slice(0, size === 'w' ? 4 : 3).map(r => (
+                <span key={r.id} className={r.n ? '' : 'is-zero'}><b>{r.n}</b>{r.label}</span>
+              ))}
+            </div>
+          ) : undefined,
+          tone: approvalTotal ? 'warn' : undefined,
+        } as Face,
+      }),
+    }] : []),
+    {
+      id: 'settings', name: 'settings', sizes: ['s', 'm'] as Size[], icon: ic(SlidersHorizontal), pivot: 'settings' as Pivot,
+      faces: () => ({ front: { icon: <SlidersHorizontal size={52} strokeWidth={1.1} />, tone: 'dark' } as Face }),
+    },
     ...(canUseSocial ? [{ id: 'social', name: 'social', sizes: ['s', 'm'] as Size[], icon: ic(Megaphone), to: '/social', faces: () => ({ front: { icon: <Megaphone size={52} strokeWidth={1.1} /> } }) }] : []),
     ...(isCoach ? [{ id: 'fundraising', name: 'fundraising', sizes: ['s', 'm'] as Size[], icon: ic(DollarSign), to: '/fundraising', faces: () => ({ front: { icon: <DollarSign size={52} strokeWidth={1.1} /> } }) }] : []),
     ...(isCoachOrCaptain ? [{ id: 'control', name: 'control panel', sizes: ['s', 'm'] as Size[], icon: ic(Settings), to: '/control-panel', faces: () => ({ front: { icon: <Settings size={52} strokeWidth={1.1} className="pb-m-spin" /> } }) }] : []),
@@ -461,6 +513,8 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
     const { front, back } = size === 's' ? { front: { icon: t.icon } as Face, back: undefined } : t.faces(size);
     const motion = back ? t.motion ?? 'flip' : undefined;
     const turned = !!(back && flipped[t.id]);
+    // The face showing is amber: its name and count go black to stay readable.
+    const onLight = (turned ? back : front)?.tone === 'warn';
     const label = editing
       ? `${t.name}: ${size === 's' ? 'small' : size === 'm' ? 'medium' : 'wide'}. Press to resize.`
       : [t.name, t.count ? `${t.count} new` : '', t.says].filter(Boolean).join(', ');
@@ -468,7 +522,7 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
       <div
         key={t.id}
         data-tile={t.id}
-        className={`pb-m-tile is-${size}${leaving ? ' is-out' : ''}${editing ? ' is-editing' : ''}`}
+        className={`pb-m-tile is-${size}${leaving ? ' is-out' : ''}${editing ? ' is-editing' : ''}${onLight ? ' is-onlight' : ''}`}
         style={{ '--delay': `${delay}ms` } as React.CSSProperties}
       >
         <button
@@ -566,9 +620,27 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
 
           {pivot === 'my work' && (
             <>
+              {approvals.length > 0 && (
+                <>
+                  <h2 className="pb-m-h2" style={{ marginTop: 0 }}>to approve</h2>
+                  <ul className="pb-m-list">
+                    {approvals.map(r => (
+                      <li key={r.id}>
+                        <button type="button" className="pb-m-row" onClick={() => navigate(r.to)}>
+                          <span className={`pb-m-chip${r.n ? ' is-warn' : ''}`}>{r.n}</span>
+                          <span className="pb-m-rowtext">
+                            <span className="pb-m-rowtitle">{r.label}</span>
+                            <span className="pb-m-rowsub">{r.n ? 'open to review' : 'nothing waiting'}</span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
               {myUnread.length > 0 && (
                 <>
-                  <h2 className="pb-m-h2" style={{ marginTop: 0 }}>new for you</h2>
+                  <h2 className="pb-m-h2" style={approvals.length ? undefined : { marginTop: 0 }}>new for you</h2>
                   <ul className="pb-m-list">
                     {myUnread.slice(0, 5).map(n => {
                       const task = state.tasks.find(t => t.id === n.taskId);
@@ -587,7 +659,7 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
                   </ul>
                 </>
               )}
-              <h2 className="pb-m-h2" style={myUnread.length ? undefined : { marginTop: 0 }}>on you</h2>
+              <h2 className="pb-m-h2" style={myUnread.length || approvals.length ? undefined : { marginTop: 0 }}>on you</h2>
               {myOpen.length === 0
                 ? <p className="pb-m-empty">Nothing assigned to you right now.</p>
                 : (
@@ -616,6 +688,15 @@ const MetroHome: React.FC<MetroHomeProps> = (props) => {
                   </ul>
                 )}
             </>
+          )}
+
+          {pivot === 'settings' && (
+            <MetroSettings
+              darkMode={props.darkMode}
+              onToggleDarkMode={props.onToggleDarkMode}
+              tilesCustomized={layout.hidden.length > 0 || Object.keys(layout.sizes).length > 0}
+              onResetTiles={() => updateLayout(() => ({ sizes: {}, hidden: [] }))}
+            />
           )}
 
           {pivot === 'feed' && (

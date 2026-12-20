@@ -597,7 +597,7 @@ const App: React.FC = () => {
             <Routes>
               <Route path="/" element={isGuest ? <Navigate to="/scout" replace /> :
                 metro
-                  ? <MetroHome {...homeProps} />
+                  ? <MetroHome {...homeProps} darkMode={darkMode} onToggleDarkMode={() => setDarkMode(!darkMode)} />
                   : <Home {...homeProps} />
               } />
               <Route path="/war-room" element={isGuest ? <Navigate to="/scout" replace /> :
