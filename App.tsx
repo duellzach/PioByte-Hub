@@ -17,6 +17,7 @@ import TeamLogo from './components/TeamLogo';
 import { TeamSettingsContext, TeamSettingsData, DEFAULT_TEAM_SETTINGS } from './contexts/TeamSettingsContext';
 import { hasAnyRole } from './shared/roles';
 import { SOCIAL_SUBMIT_ROLES } from './shared/social';
+import { useAppStyle, useApplyAppStyle } from './utils/appStyle';
 
 // A PIN session's pseudo-role. Deliberately not in the Role enum, which role
 // pickers iterate — so it's typed as a Role here instead.
@@ -25,6 +26,7 @@ const GUEST_ROLE = 'Guest' as Role;
 const ControlPanel = lazy(() => import('./components/ControlPanel'));
 
 const Home = lazy(() => import('./components/Home'));
+const MetroHome = lazy(() => import('./components/metro/MetroHome'));
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const KanbanBoard = lazy(() => import('./components/KanbanBoard'));
 const TeamManagement = lazy(() => import('./components/TeamManagement'));
@@ -60,6 +62,9 @@ const App: React.FC = () => {
   const [isCloudSynced, setIsCloudSynced] = useState(false);
   const [showConfetti, setShowConfetti] = useState(false);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('piobyte_dark_mode') === 'true');
+  // Classic or Metro (a per-browser choice, toggled in the sidebar); applied to <html> for index.css.
+  useApplyAppStyle();
+  const { metro } = useAppStyle();
   const [teamSettings, setTeamSettings] = useState<TeamSettingsData>(DEFAULT_TEAM_SETTINGS);
   const [globalAlerts, setGlobalAlerts] = useState<any[]>([]);
   const [annToast, setAnnToast] = useState<{ text: string; scope: string; dept?: string; authorName?: string } | null>(null);
@@ -566,6 +571,16 @@ const App: React.FC = () => {
     return acc;
   }, 0);
   
+  const homeProps = {
+    state,
+    onTaskClick: setActiveTaskModal,
+    onClearNotification: handleClearNotification,
+    onAddAnnouncement: handleAddAnnouncement,
+    onUpdateAnnouncement: handleUpdateAnnouncement,
+    onDeleteAnnouncement: handleDeleteAnnouncement,
+    onNotify: handleNotify,
+  };
+
   const layoutStats = {
     weeklyEffort,
     activeCount: liveTasks.filter(t => t.status === TaskStatus.InProgress).length,
@@ -581,15 +596,9 @@ const App: React.FC = () => {
           <Suspense fallback={<PageLoader />}>
             <Routes>
               <Route path="/" element={isGuest ? <Navigate to="/scout" replace /> :
-                <Home 
-                  state={state} 
-                  onTaskClick={setActiveTaskModal} 
-                  onClearNotification={handleClearNotification} 
-                  onAddAnnouncement={handleAddAnnouncement}
-                  onUpdateAnnouncement={handleUpdateAnnouncement}
-                  onDeleteAnnouncement={handleDeleteAnnouncement}
-                  onNotify={handleNotify}
-                />
+                metro
+                  ? <MetroHome {...homeProps} />
+                  : <Home {...homeProps} />
               } />
               <Route path="/war-room" element={isGuest ? <Navigate to="/scout" replace /> :
                 <Dashboard 

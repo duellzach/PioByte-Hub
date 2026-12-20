@@ -5,8 +5,8 @@ import { errorMessage } from '../utils/errors';
 import Modal from './ui/Modal';
 import { useDirty, useGuardedClose } from './ui/unsaved';
 import React, { useState, useEffect, useMemo } from 'react';
-import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Kanban, Users, LogOut, Home as HomeIcon, Cloud, CloudOff, Menu, X, Clock, TrendingUp, Activity, AlertTriangle, Flag, Crosshair, Moon, Sun, Bell, BellRing, BellOff, Trash2, Plus, ShieldCheck, CalendarDays, BookOpen, Settings, DollarSign, Megaphone } from 'lucide-react';
+import { NavLink, useLocation } from 'react-router-dom';
+import { LayoutDashboard, Kanban, Users, LogOut, Home as HomeIcon, Cloud, CloudOff, Menu, X, Clock, TrendingUp, Activity, AlertTriangle, Flag, Crosshair, Moon, Sun, Bell, BellRing, BellOff, Trash2, Plus, ShieldCheck, CalendarDays, BookOpen, Settings, DollarSign, Megaphone, LayoutGrid } from 'lucide-react';
 import { getPushStatus, enablePush, disablePush, type PushStatus } from '../services/push';
 import { api } from '../services/api';
 import TeamLogo from './TeamLogo';
@@ -14,6 +14,7 @@ import { useTeamSettings } from '../contexts/TeamSettingsContext';
 import { useTeamTime } from '../utils/timeFormat';
 import { hasAnyRole } from '../shared/roles';
 import { SOCIAL_SUBMIT_ROLES } from '../shared/social';
+import { useAppStyle, setAppStyle, setMetroAccent, METRO_ACCENTS } from '../utils/appStyle';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -49,6 +50,8 @@ const EXPIRY_OPTIONS = [
 const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onLogout, isSynced = false, stats, darkMode, onToggleDarkMode, search }) => {
   const { settings } = useTeamSettings();
   const { fmtTime } = useTeamTime();
+  const { metro, accent } = useAppStyle();
+  const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [pushStatus, setPushStatus] = useState<PushStatus>('default');
@@ -175,7 +178,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
   };
 
   return (
-    <div className="flex h-screen bg-slate-50 dark:bg-slate-900 overflow-hidden">
+    <div className="pb-shell flex h-screen bg-slate-50 dark:bg-slate-900 overflow-hidden">
       <div 
         className={`md:hidden fixed inset-0 bg-black/60 z-40 transition-opacity ${
           mobileMenuOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
@@ -184,7 +187,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
       />
 
       <aside className={`
-        fixed md:relative inset-y-0 left-0 z-50
+        pb-sidebar fixed md:relative inset-y-0 left-0 z-50
         ${collapsed ? 'w-16' : 'w-56 md:w-52 lg:w-56'}
         bg-slate-950 text-white flex flex-col shadow-2xl
         transform transition-all duration-300 ease-in-out
@@ -197,7 +200,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
               <TeamLogo className="w-7 h-7 rounded" />
             </div>
             <div className="flex-1 min-w-0">
-              <h1 className="font-black text-sm leading-tight tracking-tighter uppercase truncate">{settings.teamName} Hub</h1>
+              <h1 className="pb-brand-name font-black text-sm leading-tight tracking-tighter uppercase truncate">{settings.teamName} Hub</h1>
               <p className="text-[9px] font-bold tracking-widest uppercase" style={{ color: settings.themeColor }}>Team {settings.teamNumber}</p>
             </div>
           </div>
@@ -239,11 +242,36 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
             <button
               onClick={onToggleDarkMode}
               title={darkMode ? "Light Mode" : "Dark Mode"}
-              className={`w-full flex items-center ${collapsed ? 'justify-center py-2' : 'gap-2.5 px-3 py-2'} rounded-xl transition-all font-black text-[10px] tracking-widest text-slate-500 hover:text-white hover:bg-white/5`}
+              className={`pb-util w-full flex items-center ${collapsed ? 'justify-center py-2' : 'gap-2.5 px-3 py-2'} rounded-xl transition-all font-black text-[10px] tracking-widest text-slate-500 hover:text-white hover:bg-white/5`}
             >
               <div className="flex-shrink-0">{darkMode ? <Sun size={16} /> : <Moon size={16} />}</div>
               {!collapsed && <span>{darkMode ? 'LIGHT MODE' : 'DARK MODE'}</span>}
             </button>
+
+            <button
+              onClick={() => setAppStyle(metro ? 'classic' : 'metro')}
+              title={metro ? 'Switch to the classic look' : 'Switch to the Metro look'}
+              aria-pressed={metro}
+              className={`pb-util w-full flex items-center ${collapsed ? 'justify-center py-2' : 'gap-2.5 px-3 py-2'} rounded-xl transition-all font-black text-[10px] tracking-widest text-slate-500 hover:text-white hover:bg-white/5`}
+            >
+              <div className="flex-shrink-0"><LayoutGrid size={16} /></div>
+              {!collapsed && <span>{metro ? 'CLASSIC MODE' : 'METRO MODE'}</span>}
+            </button>
+            {metro && !collapsed && (
+              <div className="pb-accents" role="group" aria-label="Metro accent color">
+                {METRO_ACCENTS.map(a => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    title={a.id === 'team' ? `${a.label} (${settings.themeColor})` : a.label}
+                    aria-label={a.label}
+                    aria-pressed={accent === a.id}
+                    onClick={() => setMetroAccent(a.id)}
+                    style={{ background: a.id === 'team' ? settings.themeColor : a.color }}
+                  />
+                ))}
+              </div>
+            )}
 
             {!isGuest && pushStatus !== 'unsupported' && (
               <button
@@ -256,7 +284,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
                     ? 'Turn off device notifications'
                     : 'Get notified on this device'
                 }
-                className={`w-full flex items-center ${collapsed ? 'justify-center py-2' : 'gap-2.5 px-3 py-2'} rounded-xl transition-all font-black text-[10px] tracking-widest disabled:opacity-40 ${
+                className={`pb-util w-full flex items-center ${collapsed ? 'justify-center py-2' : 'gap-2.5 px-3 py-2'} rounded-xl transition-all font-black text-[10px] tracking-widest disabled:opacity-40 ${
                   pushStatus === 'subscribed' ? 'text-white hover:bg-white/5' : 'text-slate-500 hover:text-white hover:bg-white/5'
                 }`}
               >
@@ -269,7 +297,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
               <button
                 onClick={openAlertModal}
                 title="Push Alert"
-                className={`w-full flex items-center ${collapsed ? 'justify-center py-2' : 'gap-2.5 px-3 py-2'} rounded-xl transition-all font-black text-[10px] tracking-widest text-teamColor/70 hover:text-white hover:bg-teamColor`}
+                className={`pb-util w-full flex items-center ${collapsed ? 'justify-center py-2' : 'gap-2.5 px-3 py-2'} rounded-xl transition-all font-black text-[10px] tracking-widest text-teamColor/70 hover:text-white hover:bg-teamColor`}
               >
                 <div className="flex-shrink-0"><Bell size={16} /></div>
                 {!collapsed && <span>PUSH ALERT</span>}
@@ -298,7 +326,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
           </div>
           <button 
             onClick={() => { onLogout(); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-center gap-2 ${collapsed ? 'px-2 py-1.5' : 'px-3 py-1.5'} text-[10px] font-bold text-slate-400 hover:text-white hover:bg-teamColor transition-all border border-white/10 rounded-xl`}
+            className={`pb-signout w-full flex items-center justify-center gap-2 ${collapsed ? 'px-2 py-1.5' : 'px-3 py-1.5'} text-[10px] font-bold text-slate-400 hover:text-white hover:bg-teamColor transition-all border border-white/10 rounded-xl`}
             title={collapsed ? "SIGN OUT" : ""}
           >
             <LogOut size={13} />
@@ -307,8 +335,8 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
         </div>
       </aside>
 
-      <main className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-slate-900">
-        <header className="h-14 md:h-16 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center px-4 md:px-8 justify-between gap-3">
+      <main className="pb-main flex-1 flex flex-col overflow-hidden bg-white dark:bg-slate-900">
+        <header className="pb-header h-14 md:h-16 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center px-4 md:px-8 justify-between gap-3">
           <div className="flex items-center gap-3">
             <button 
               className="md:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl"
@@ -320,7 +348,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
               <div className="md:hidden text-teamColor">
                 <TeamLogo className="w-7 h-7" />
               </div>
-              <h2 className="text-sm md:text-lg font-black text-slate-900 dark:text-white tracking-tight uppercase">
+              <h2 className="pb-header-title text-sm md:text-lg font-black text-slate-900 dark:text-white tracking-tight uppercase">
                 <span className="hidden sm:inline">{settings.teamName.toUpperCase()} </span>HUB
               </h2>
             </div>
@@ -357,8 +385,12 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
             </div>
           </div>
         </header>
-        <div className="flex-1 overflow-auto bg-slate-50/50 dark:bg-slate-900">
-          <div className="w-full h-full p-2 md:p-4 lg:p-6 transition-all duration-300">
+        <div className="pb-page flex-1 overflow-auto bg-slate-50/50 dark:bg-slate-900">
+          {/* Keyed by section so Metro can turn each page in on its hinge; Metro's Start screen runs edge to edge. */}
+          <div
+            key={metro ? location.pathname.split('/')[1] || 'home' : 'page'}
+            className={`pb-turn w-full h-full ${metro && location.pathname === '/' ? '' : 'p-2 md:p-4 lg:p-6'} transition-all duration-300`}
+          >
             {children}
           </div>
         </div>
@@ -514,7 +546,7 @@ const NavItem: React.FC<{ to: string; icon: React.ReactNode; label: string; coll
     onClick={onClick}
     title={collapsed ? label : ""}
     className={({ isActive }) =>
-      `flex items-center ${collapsed ? 'justify-center px-2 py-2' : 'gap-2.5 px-3 py-2'} rounded-xl transition-all font-black text-[10px] tracking-widest ${
+      `pb-nav-item flex items-center ${collapsed ? 'justify-center px-2 py-2' : 'gap-2.5 px-3 py-2'} rounded-xl transition-all font-black text-[10px] tracking-widest ${
         isActive 
           ? 'bg-teamColor text-white shadow-lg shadow-teamColor/20' 
           : 'text-slate-500 hover:text-white hover:bg-white/5'
