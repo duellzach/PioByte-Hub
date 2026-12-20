@@ -152,7 +152,7 @@ const SocialMedia: React.FC<Props> = ({ currentUser }) => {
         </div>
       )}
 
-      <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-2xl overflow-x-auto" role="tablist">
+      <div className="pb-tabs flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-2xl overflow-x-auto" role="tablist">
         {tabs.filter((t) => t.show).map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => { if (t.id === 'compose' && tab !== 'compose') { setEditing(null); setComposerKey((k) => k + 1); } setTab(t.id); }}
             className={`flex-1 min-w-fit px-3 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-1.5 whitespace-nowrap transition-all ${tab === t.id ? 'bg-white dark:bg-slate-700 text-teamColor shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}>

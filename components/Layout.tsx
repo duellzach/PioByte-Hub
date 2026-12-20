@@ -72,6 +72,10 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
   const isCoachOrCaptain = user?.roles?.includes('Coach') || user?.roles?.includes('Team Captain');
   const isCoach = user?.roles?.includes('Coach') ?? false;
   const isGuest = user?.roles?.includes('Guest');
+  // Metro's sidebar carries live counts: your unread notifications, and for coaches the check-ins to approve.
+  const timePending = isCoach && search
+    ? search.state.timeEntries.filter(e => e.status === 'pending_check_in' || e.status === 'pending_check_out').length
+    : 0;
   const canUseSocial = !isGuest && hasAnyRole((user?.roles as string[]) || [], SOCIAL_SUBMIT_ROLES);
   // Pages search can jump to: the same ones the sidebar shows this person.
   const searchPages = useMemo<SearchPage[]>(() => [
@@ -222,10 +226,10 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
 
         {/* Nav — no overflow, tightly spaced */}
         <nav className={`flex-1 min-h-0 ${collapsed ? 'px-2 py-2' : 'px-2 py-1.5 md:px-3 md:py-2 lg:px-3 lg:py-2.5'} flex flex-col gap-0.5 md:gap-1 lg:gap-1 overflow-y-auto`}>
-          {!isGuest && <NavItem to="/" icon={<HomeIcon size={16} />} label="HOME" collapsed={collapsed} onClick={() => setMobileMenuOpen(false)} />}
+          {!isGuest && <NavItem to="/" icon={<HomeIcon size={16} />} label="HOME" collapsed={collapsed} badge={metro ? notificationsCount : 0} onClick={() => setMobileMenuOpen(false)} />}
           {!isGuest && <NavItem to="/war-room" icon={<LayoutDashboard size={16} />} label="WAR ROOM" collapsed={collapsed} onClick={() => setMobileMenuOpen(false)} />}
           {!isGuest && <NavItem to="/boards" icon={<Kanban size={16} />} label="BOARDS" collapsed={collapsed} onClick={() => setMobileMenuOpen(false)} />}
-          {!isGuest && <NavItem to="/time" icon={<Clock size={16} />} label="TIME" collapsed={collapsed} onClick={() => setMobileMenuOpen(false)} />}
+          {!isGuest && <NavItem to="/time" icon={<Clock size={16} />} label="TIME" collapsed={collapsed} badge={metro ? timePending : 0} onClick={() => setMobileMenuOpen(false)} />}
           <NavItem to="/scout" icon={<Crosshair size={16} />} label="EVENTS" collapsed={collapsed} onClick={() => setMobileMenuOpen(false)} />
           {!isGuest && <NavItem to="/team" icon={<Users size={16} />} label="TEAM" collapsed={collapsed} onClick={() => setMobileMenuOpen(false)} />}
           {!isGuest && <NavItem to="/certifications" icon={<ShieldCheck size={16} />} label="CERTIFICATIONS" collapsed={collapsed} onClick={() => setMobileMenuOpen(false)} />}
@@ -540,7 +544,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, notificationsCount, onL
   );
 };
 
-const NavItem: React.FC<{ to: string; icon: React.ReactNode; label: string; collapsed?: boolean; onClick?: () => void }> = ({ to, icon, label, collapsed, onClick }) => (
+const NavItem: React.FC<{ to: string; icon: React.ReactNode; label: string; collapsed?: boolean; badge?: number; onClick?: () => void }> = ({ to, icon, label, collapsed, badge, onClick }) => (
   <NavLink
     to={to}
     onClick={onClick}
@@ -553,8 +557,12 @@ const NavItem: React.FC<{ to: string; icon: React.ReactNode; label: string; coll
       }`
     }
   >
-    <div className="flex-shrink-0">{icon}</div>
+    <div className="flex-shrink-0 relative">
+      {icon}
+      {!!badge && collapsed && <span className="pb-nav-dot" aria-hidden="true" />}
+    </div>
     {!collapsed && <span>{label}</span>}
+    {!!badge && !collapsed && <span className="pb-nav-count" aria-label={`${badge} waiting`}>{badge}</span>}
   </NavLink>
 );
 

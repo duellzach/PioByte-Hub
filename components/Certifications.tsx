@@ -959,8 +959,10 @@ const Certifications: React.FC<CertificationsProps> = ({ currentUser }) => {
   return (
     <div className="h-full flex flex-col gap-4 md:gap-6 animate-in fade-in duration-500">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex bg-slate-100 dark:bg-slate-700/50 p-1 rounded-xl border border-slate-200 dark:border-slate-600">
+        <div className="pb-tabs flex bg-slate-100 dark:bg-slate-700/50 p-1 rounded-xl border border-slate-200 dark:border-slate-600" role="tablist">
           <button
+            role="tab"
+            aria-selected={activeTab === 'certs'}
             onClick={() => setActiveTab('certs')}
             className={`px-4 py-2 rounded-lg text-[9px] md:text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'certs' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300'}`}
           >
@@ -968,6 +970,8 @@ const Certifications: React.FC<CertificationsProps> = ({ currentUser }) => {
           </button>
           {canSeeQueue && (
             <button
+              role="tab"
+              aria-selected={activeTab === 'queue'}
               onClick={() => setActiveTab('queue')}
               className={`px-4 py-2 rounded-lg text-[9px] md:text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-1 ${activeTab === 'queue' ? 'bg-amber-500 text-white shadow-sm' : 'text-slate-400 hover:text-amber-600 dark:text-slate-500 dark:hover:text-amber-400'}`}
             >

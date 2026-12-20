@@ -65,6 +65,9 @@ html[data-style="metro"] #root { font-family: "Segoe UI", "Selawik", "Open Sans"
 
 /* The skin on every surface: square corners, no shadows, quieter weights. */
 html[data-style="metro"] body *:not(svg):not(svg *) { border-radius: 0 !important; box-shadow: none !important; }
+/* ...except what is round by meaning: spinners and radio buttons. */
+html[data-style="metro"] body .animate-spin:not(svg),
+html[data-style="metro"] body input[type="radio"] { border-radius: 9999px !important; }
 html[data-style="metro"] body .font-black { font-weight: 600; }
 html[data-style="metro"] #root .backdrop-blur-sm,
 html[data-style="metro"] #root .backdrop-blur { backdrop-filter: none; }
@@ -81,11 +84,23 @@ html.dark[data-style="metro"] .pb-page .dark\:bg-slate-900\/50 { background-colo
 html.dark[data-style="metro"] .pb-page .dark\:border-slate-700,
 html.dark[data-style="metro"] .pb-page .dark\:border-slate-800 { border-color: var(--m-line); }
 
-/* Big page headings go light and lowercase; small uppercase labels stay labels. */
-html[data-style="metro"] .pb-page :is(h1, h2, h3):is(.text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl) {
-  font-weight: 300 !important; text-transform: lowercase !important; letter-spacing: -.02em !important;
+/* Big headings go light, in the case they were written in: many hold names (people, tasks,
+   events, certifications), which must never be re-cased. Small uppercase labels stay labels. */
+html[data-style="metro"] body :is(h1, h2, h3):is(.text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl) {
+  font-weight: 300 !important; text-transform: none !important; letter-spacing: -.01em !important;
 }
 html[data-style="metro"] .pb-page :is(h1, h2):is(.text-2xl, .text-3xl, .text-4xl) { font-size: clamp(2rem, 4vw, 2.75rem); line-height: 1.1; }
+
+/* A page's own tabs (class pb-tabs + role=tab/aria-selected) become pivot words. */
+html[data-style="metro"] .pb-tabs { background: none !important; border: 0 !important; padding: 0 !important; gap: clamp(16px, 2.4vw, 30px) !important; }
+html[data-style="metro"] .pb-tabs > button {
+  flex: none !important; background: none !important; padding: 0 0 4px !important;
+  font-size: clamp(20px, 2.4vw, 30px) !important; font-weight: 300 !important; letter-spacing: -.01em !important;
+  text-transform: lowercase !important; color: var(--m-quiet) !important;
+}
+html[data-style="metro"] .pb-tabs > button:hover,
+html[data-style="metro"] .pb-tabs > button[aria-selected="true"] { color: var(--m-ink) !important; }
+html[data-style="metro"] .pb-tabs > button > span { font-size: 12px; letter-spacing: 0; vertical-align: super; }
 
 /* Sidebar: no slab of slate, just a column of lowercase words. */
 html[data-style="metro"] .pb-sidebar { background: var(--m-bg); color: var(--m-ink); border-right: 1px solid var(--m-line); }
@@ -103,6 +118,8 @@ html[data-style="metro"] .pb-nav-item[aria-current="page"] { color: var(--m-acce
 html[data-style="metro"] .pb-nav-item svg,
 html[data-style="metro"] .pb-util svg { stroke-width: 1.5; }
 html[data-style="metro"] .pb-util { font-size: 15px; }
+.pb-nav-count { margin-left: auto; min-width: 1.6em; padding: 0 6px; background: rgb(var(--team-color-rgb)); color: #fff; font-size: 13px; font-weight: 600; line-height: 1.6; text-align: center; }
+.pb-nav-dot { position: absolute; top: -3px; right: -3px; width: 7px; height: 7px; background: rgb(var(--team-color-rgb)); }
 html[data-style="metro"] .pb-sidebar .pb-signout { font-size: 14px; font-weight: 600; text-transform: lowercase; letter-spacing: 0; color: var(--m-ink); border: 2px solid var(--m-ink); }
 html[data-style="metro"] .pb-sidebar .pb-signout:hover { background: var(--m-ink); color: var(--m-bg); }
 html[data-style="metro"] .pb-sidebar .text-xs { color: var(--m-ink); }

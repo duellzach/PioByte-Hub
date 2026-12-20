@@ -1730,7 +1730,7 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
         )}
 
         <div className="overflow-x-auto -mx-2 px-2">
-          <div className="flex bg-slate-100 dark:bg-slate-700 p-1 rounded-xl border border-slate-200 shadow-inner min-w-max">
+          <div className="pb-tabs flex bg-slate-100 dark:bg-slate-700 p-1 rounded-xl border border-slate-200 shadow-inner min-w-max" role="tablist">
             {(['robots', 'matches', 'info', 'schedule', 'qr', 'display', 'map'] as const).filter(tab => {
               if (tab === 'schedule' && !isCoachOrCaptain) return false;
               if (tab === 'info' && isGuest) return false;
@@ -1738,6 +1738,8 @@ const Scout: React.FC<ScoutProps> = ({ currentUser }) => {
             }).map(tab => (
               <button
                 key={tab}
+                role="tab"
+                aria-selected={activeTab === tab}
                 onClick={() => setActiveTab(tab)}
                 className={`px-3 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${
                   activeTab === tab ? 'bg-white dark:bg-slate-800 text-slate-900 shadow-sm dark:text-white' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
