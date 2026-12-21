@@ -13,11 +13,11 @@ import { prefersReducedMotion, setAppStyle } from '../../utils/appStyle';
  * page's name, and an app bar along the bottom (start, search, alert, theme, and "..." for the
  * rest), as on Windows Phone.
  *
- * Depth: the screen is a 3D stage. Behind the page sit two layers at different distances:
- * the team's name, far back, and the page's title, nearer. They move by less the further
- * back they are, whether the page scrolls (down a page, or across Start's panorama) or the
- * pointer moves (it shifts the point of view), so the page reads as layers stacked away from
- * the screen. The back button and page kicker sit a little in front of the page.
+ * Depth: the screen is a 3D stage. On Start, the team's name and the hub's title sit behind
+ * the panorama at different distances. On a page, the page's own parts are the layers (its
+ * name, its key figures, its side column, its pivots; see kit.tsx): the page scroller carries
+ * the perspective, so they slide against each other as the page scrolls, and the pointer
+ * shifts the point of view for both. The back button and page kicker sit in front.
  *
  * Moving: pages turn in on a hinge at the screen's left edge, each block a beat after the one
  * above (Windows Phone's turnstile feather), and turn out the same way before the next page
@@ -36,7 +36,8 @@ interface MetroFrameApi {
   /** Tell the depth layers how far the content has scrolled (px across, px down). */
   setDepth: (x: number, y: number) => void;
 }
-const FrameContext = createContext<MetroFrameApi>({ go: () => {}, setDepth: () => {} });
+export interface BarAction { icon: React.ReactNode; label: string; onClick: () => void; badge?: number; disabled?: boolean; pressed?: boolean }
+const FrameContext = createContext<MetroFrameApi & { setActions: (a: BarAction[]) => void }>({ go: () => {}, setDepth: () => {}, setActions: () => {} });
 export const useMetroFrame = () => useContext(FrameContext);
 
 interface MetroFrameProps {
@@ -117,6 +118,10 @@ const MetroFrame: React.FC<MetroFrameProps> = ({
     return () => { window.removeEventListener('pointermove', move); cancelAnimationFrame(raf); };
   }, []);
 
+  // ---- The open page's own app bar commands (kit.tsx useBarActions) ----
+  const [actions, setActions] = useState<BarAction[]>([]);
+  useLayoutEffect(() => { setActions([]); }, [section]);
+
   // ---- App bar's "..." menu ----
   const [menu, setMenu] = useState(false);
   const barRef = useRef<HTMLElement>(null);
@@ -144,27 +149,26 @@ const MetroFrame: React.FC<MetroFrameProps> = ({
     return () => document.removeEventListener('keydown', onKey);
   }, [home, isGuest, menu, go]);
 
-  const onPageScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    if (e.target === e.currentTarget) setDepth(0, e.currentTarget.scrollTop);
-  };
-
+  
   const pushLabel = push.status === 'subscribed' ? 'device notifications: on'
     : push.status === 'denied' ? 'device notifications: blocked' : 'device notifications: off';
 
   return (
-    <FrameContext.Provider value={{ go, setDepth }}>
+    <FrameContext.Provider value={{ go, setDepth, setActions }}>
       <div className="pb-mx" data-home={home || undefined}>
         <div className="pb-mx-stage" ref={stageRef}>
-          {/* Behind the page, furthest first. */}
-          <div className={`pb-mx-depth${leaving ? ' is-out' : ''}`} aria-hidden="true">
-            <div className="pb-mx-word">{settings.teamName.toLowerCase()}</div>
-            <div key={section || 'home'} className="pb-mx-title">{title}</div>
-          </div>
+          {/* Behind Start's panorama, furthest first. Pages bring their own layers (kit.tsx). */}
+          {home && (
+            <div className={`pb-mx-depth${leaving ? ' is-out' : ''}`} aria-hidden="true">
+              <div className="pb-mx-word">{settings.teamName.toLowerCase()}</div>
+              <div className="pb-mx-title">{title}</div>
+            </div>
+          )}
 
           <div key={section || 'home'} className={`pb-mx-view${leaving ? ' is-out' : ''}`}>
             {home ? children : (
               <>
-                <div className="pb-mx-page pb-page" onScroll={onPageScroll}>
+                <div className="pb-mx-page pb-page">
                   <h1 className="sr-only">{title}</h1>
                   <div className="pb-mx-content">{children}</div>
                 </div>
@@ -202,6 +206,8 @@ const MetroFrame: React.FC<MetroFrameProps> = ({
               <span className={`pb-mx-sync${isSynced ? ' is-on' : ''}`} title={isSynced ? 'Synced' : 'Not synced'}>
                 {isSynced ? 'synced' : 'offline'}
               </span>
+              {actions.map(a => <BarButton key={a.label} {...a} />)}
+              {actions.length > 0 && <span className="pb-mx-gap" aria-hidden="true" />}
               {!isGuest && !home && (
                 <BarButton icon={<LayoutGrid size={18} strokeWidth={1.6} />} label="start" onClick={() => go('/')} badge={notificationsCount} />
               )}

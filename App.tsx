@@ -37,6 +37,19 @@ const Calendar = lazy(() => import('./components/Calendar'));
 const Resources = lazy(() => import('./components/Resources'));
 const Fundraising = lazy(() => import('./components/Fundraising'));
 const SocialMedia = lazy(() => import('./components/SocialMedia'));
+// Metro's own pages (components/metro/pages): each keeps the classic page inside it for the deeper tools.
+const MetroFeed = lazy(() => import('./components/metro/pages/MetroFeed'));
+const MetroWarRoom = lazy(() => import('./components/metro/pages/MetroWarRoom'));
+const MetroBoards = lazy(() => import('./components/metro/pages/MetroBoards'));
+const MetroTime = lazy(() => import('./components/metro/pages/MetroTime'));
+const MetroEvents = lazy(() => import('./components/metro/pages/MetroEvents'));
+const MetroCertifications = lazy(() => import('./components/metro/pages/MetroCertifications'));
+const MetroPeople = lazy(() => import('./components/metro/pages/MetroPeople'));
+const MetroCalendar = lazy(() => import('./components/metro/pages/MetroCalendar'));
+const MetroResources = lazy(() => import('./components/metro/pages/MetroResources'));
+const MetroFundraising = lazy(() => import('./components/metro/pages/MetroFundraising'));
+const MetroSocial = lazy(() => import('./components/metro/pages/MetroSocial'));
+const MetroControlPanel = lazy(() => import('./components/metro/pages/MetroControlPanel'));
 
 // Shown while a page's code loads: the rough shape of a page, so nothing jumps.
 const PageLoader = () => <SkeletonPage label="Loading page" />;
@@ -571,6 +584,21 @@ const App: React.FC = () => {
     return acc;
   }, 0);
   
+  // Each route renders its Metro page in Metro and its classic page otherwise, with the same props.
+  const pick = <P,>(m: React.ComponentType<P>, c: React.ComponentType<any>) => (metro ? m : c) as React.ComponentType<P>;
+  const FeedPage = pick(MetroFeed, Home);
+  const WarRoomPage = pick(MetroWarRoom, Dashboard);
+  const BoardsPage = pick(MetroBoards, KanbanBoard);
+  const TimePage = pick(MetroTime, TimeTracking);
+  const EventsPage = pick(MetroEvents, Scout);
+  const CertificationsPage = pick(MetroCertifications, Certifications);
+  const PeoplePage = pick(MetroPeople, TeamManagement);
+  const CalendarPage = pick(MetroCalendar, Calendar);
+  const ResourcesPage = pick(MetroResources, Resources);
+  const FundraisingPage = pick(MetroFundraising, Fundraising);
+  const SocialPage = pick(MetroSocial, SocialMedia);
+  const ControlPanelPage = pick(MetroControlPanel, ControlPanel);
+
   const homeProps = {
     state,
     onTaskClick: setActiveTaskModal,
@@ -601,9 +629,10 @@ const App: React.FC = () => {
                   : <Home {...homeProps} />
               } />
               {/* Metro's Start has no room for the classic Home's feed, so it opens as a page of its own. */}
-              <Route path="/feed" element={isGuest || !metro ? <Navigate to={isGuest ? '/scout' : '/'} replace /> : <Home {...homeProps} />} />
+              <Route path="/feed" element={isGuest || !metro ? <Navigate to={isGuest ? '/scout' : '/'} replace /> : <FeedPage {...homeProps} />} />
               <Route path="/war-room" element={isGuest ? <Navigate to="/scout" replace /> :
-                <Dashboard 
+                <WarRoomPage
+                  onTaskClick={setActiveTaskModal}
                   state={state} 
                   onUpdateTask={handleUpdateTask} 
                   onDeleteTask={handleDeleteTask} 
@@ -611,7 +640,8 @@ const App: React.FC = () => {
                 />
               } />
               <Route path="/boards" element={isGuest ? <Navigate to="/scout" replace /> :
-                <KanbanBoard
+                <BoardsPage
+                  onTaskClick={setActiveTaskModal}
                   state={state}
                   onDataChanged={fetchData}
                   onAddTask={async (t) => {
@@ -655,18 +685,18 @@ const App: React.FC = () => {
                 />
               } />
               <Route path="/time" element={isGuest ? <Navigate to="/scout" replace /> :
-                <TimeTracking state={state} onRefresh={fetchData} />
+                <TimePage state={state} onRefresh={fetchData} />
               } />
               <Route path="/scout" element={
-                <Scout currentUser={state.currentUser} />
+                <EventsPage currentUser={state.currentUser} />
               } />
               {/* Old bookmarks and the coach tutorial still point at #/safety. */}
               <Route path="/safety" element={<Navigate to="/certifications" replace />} />
               <Route path="/certifications" element={isGuest ? <Navigate to="/scout" replace /> :
-                <Certifications currentUser={state.currentUser} />
+                <CertificationsPage currentUser={state.currentUser} />
               } />
               <Route path="/team" element={isGuest ? <Navigate to="/scout" replace /> :
-                <TeamManagement 
+                <PeoplePage
                   state={state}
                   onAddUser={async (u) => {
                     const data: any = { ...u };
@@ -688,20 +718,20 @@ const App: React.FC = () => {
                   }}
                 />
               } />
-              <Route path="/calendar" element={isGuest ? <Navigate to="/scout" replace /> : <Calendar currentUser={state.currentUser} />} />
-              <Route path="/resources" element={isGuest ? <Navigate to="/scout" replace /> : <Resources currentUser={state.currentUser} users={state.users} />} />
+              <Route path="/calendar" element={isGuest ? <Navigate to="/scout" replace /> : <CalendarPage currentUser={state.currentUser} />} />
+              <Route path="/resources" element={isGuest ? <Navigate to="/scout" replace /> : <ResourcesPage currentUser={state.currentUser} users={state.users} />} />
               <Route path="/fundraising" element={
                 (isGuest || !(state.currentUser?.roles as string[] || []).includes('Coach'))
                   ? <Navigate to="/" replace />
-                  : <Fundraising currentUser={state.currentUser} users={state.users} />
+                  : <FundraisingPage currentUser={state.currentUser} users={state.users} />
               } />
               <Route path="/social" element={
                 (isGuest || !hasAnyRole(state.currentUser?.roles as string[] || [], SOCIAL_SUBMIT_ROLES))
                   ? <Navigate to="/" replace />
-                  : <SocialMedia currentUser={state.currentUser} />
+                  : <SocialPage currentUser={state.currentUser} />
               } />
               <Route path="/control-panel" element={isGuest ? <Navigate to="/scout" replace /> :
-                <ControlPanel
+                <ControlPanelPage
                   currentUserRoles={state.currentUser?.roles || []}
                   currentUserId={state.currentUser?.id || null}
                   users={state.users}

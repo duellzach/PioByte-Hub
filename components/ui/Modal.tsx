@@ -1,4 +1,5 @@
 import React, { cloneElement, isValidElement, useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 /**
  * The one pop-up window wrapper for the hub. It owns the backdrop and the
@@ -12,6 +13,8 @@ import React, { cloneElement, isValidElement, useEffect, useId, useRef } from 'r
  *  - Tab stays inside the pop-up; focus goes back where it was on close
  *  - the page behind doesn't scroll, and a panel taller than the screen can be
  *    scrolled to its top and bottom instead of being cut off
+ *  - it is drawn into <body>, so a page that sits in 3D (Metro's depth layers)
+ *    can't become the backdrop's frame and trap it inside the page
  *
  * To warn before losing edits, pass an `onClose` from `useGuardedClose`.
  */
@@ -141,7 +144,7 @@ const Modal: React.FC<ModalProps> = ({
       })
     : children;
 
-  return (
+  return createPortal(
     <div
       className={`fixed inset-0 ${backdropTone} backdrop-blur-sm overflow-y-auto overscroll-contain animate-in fade-in duration-200`}
       style={{ zIndex: z }}
@@ -150,7 +153,8 @@ const Modal: React.FC<ModalProps> = ({
       <div className={`min-h-full flex justify-center ${align}`} {...backdropProps}>
         {panel}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 
