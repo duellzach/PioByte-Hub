@@ -54,7 +54,7 @@ const MetroSettings: React.FC<{
     } finally { setPushBusy(false); }
   };
 
-  const accentName = METRO_ACCENTS.find(a => a.id === accent)?.label.toLowerCase() ?? 'cobalt';
+  const accentName = METRO_ACCENTS.find(a => a.id === accent)?.label.toLowerCase() ?? 'red';
 
   return (
     <div className="pb-m-settings">
