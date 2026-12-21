@@ -13,8 +13,8 @@ import { prefersReducedMotion, setAppStyle } from '../../utils/appStyle';
  * page's name, and an app bar along the bottom (start, search, alert, theme, and "..." for the
  * rest), as on Windows Phone.
  *
- * Depth: the screen is a 3D stage. Behind the page sit three layers at different distances:
- * far accent squares, the team's name, and the page's title. They move by less the further
+ * Depth: the screen is a 3D stage. Behind the page sit two layers at different distances:
+ * the team's name, far back, and the page's title, nearer. They move by less the further
  * back they are, whether the page scrolls (down a page, or across Start's panorama) or the
  * pointer moves (it shifts the point of view), so the page reads as layers stacked away from
  * the screen. The back button and page kicker sit a little in front of the page.
@@ -54,12 +54,6 @@ interface MetroFrameProps {
   /** Coaches and captains: open the push-alert form. */
   onPushAlert?: () => void;
 }
-
-/** Big squares far behind everything, placed once (no randomness: the same every visit). */
-const FAR_SQUARES = [
-  { x: 6, y: 58, s: 22 }, { x: 31, y: 8, s: 12 }, { x: 52, y: 66, s: 16 }, { x: 70, y: 18, s: 26 },
-  { x: 88, y: 62, s: 11 }, { x: 18, y: 30, s: 8 }, { x: 80, y: 88, s: 9 }, { x: 42, y: 40, s: 6 },
-];
 
 const BarButton: React.FC<{ icon: React.ReactNode; label: string; onClick: () => void; badge?: number; disabled?: boolean; pressed?: boolean }> = ({ icon, label, onClick, badge, disabled, pressed }) => (
   <button type="button" className="pb-mx-btn" onClick={onClick} disabled={disabled} aria-pressed={pressed}
@@ -163,11 +157,6 @@ const MetroFrame: React.FC<MetroFrameProps> = ({
         <div className="pb-mx-stage" ref={stageRef}>
           {/* Behind the page, furthest first. */}
           <div className={`pb-mx-depth${leaving ? ' is-out' : ''}`} aria-hidden="true">
-            <div className="pb-mx-far">
-              {FAR_SQUARES.map((q, i) => (
-                <span key={i} style={{ left: `${q.x}%`, top: `${q.y}%`, width: `${q.s}vmin`, height: `${q.s}vmin` }} />
-              ))}
-            </div>
             <div className="pb-mx-word">{settings.teamName.toLowerCase()}</div>
             <div key={section || 'home'} className="pb-mx-title">{title}</div>
           </div>

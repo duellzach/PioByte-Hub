@@ -298,8 +298,8 @@ html[data-style="metro"] [role="dialog"] { border: 0; }
 
 
 /* ---- The Metro screen (MetroFrame.tsx): no sidebar, no header, layers in depth -------------
-   .pb-mx-stage is a 3D stage. Behind the page, three layers sit at different distances (far
-   squares, the team's name, the page title); each is scaled back up to its drawn size, about
+   .pb-mx-stage is a 3D stage. Behind the page, two layers sit at different distances (the
+   team's name, the page title); each is scaled back up to its drawn size, about
    the stage's resting point of view, so at rest everything sits where the CSS puts it. Scrolling
    (--sx across, --sy down) moves them by less the further back they are, and the pointer moves
    the point of view (--px/--py), which slides them against each other: real parallax, not a
@@ -318,9 +318,6 @@ html.dark .pb-mx { --m-bar: #1f1f1f; --m-card: #141414; }
 }
 .pb-mx-depth { position: absolute; inset: 0; z-index: 0; transform-style: preserve-3d; pointer-events: none; user-select: none; }
 .pb-mx-depth > * { position: absolute; inset: 0; transform-origin: 50% 35%; }
-.pb-mx-far { transform: translate3d(calc(var(--sx, 0) * -.06px), calc(var(--sy, 0) * -.05px), -1400px) scale(2.4); }
-.pb-mx-far span { position: absolute; background: var(--m-accent); opacity: .07; }
-html.dark .pb-mx-far span { opacity: .2; }
 .pb-mx-word {
   top: auto; bottom: 4vh; padding-left: var(--pad); white-space: nowrap; overflow: visible;
   font-size: clamp(200px, 32vw, 480px); font-weight: 300; letter-spacing: -.05em; line-height: .8; color: var(--m-ghost);
@@ -440,7 +437,7 @@ html[data-style="metro"] .pb-mx-circle { display: grid; place-items: center; wid
   .pb-mx-menu, .pb-m-sechead, .pb-m-list > li, .pb-m-set, .pb-mx-view.is-out .pb-m-sec { animation: none; }
   .pb-m-card, .pb-m-hit, .pb-mx-circle, .pb-mx-label { transition: none; }
   /* No parallax: the far layers go, the title stays put. */
-  .pb-mx-far, .pb-mx-word { display: none; }
+  .pb-mx-word { display: none; }
   .pb-mx-title { transform: none; }
   .pb-mx-front { transform: none; }
 }
