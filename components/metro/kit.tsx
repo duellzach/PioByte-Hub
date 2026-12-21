@@ -33,9 +33,13 @@ export function useDepth(root: React.RefObject<HTMLElement | null>) {
     if (!el || prefersReducedMotion()) return;
     const scroller = el.closest<HTMLElement>('.pb-mx-page');
     if (!scroller) return;
+    // One column (phones): the side column sits under the work, so a slower layer there would
+    // drift away from it. It stays at the screen.
+    const flatMid = () => scroller.clientWidth <= 900;
     const place = () => {
       const cx = scroller.clientWidth / 2;
       el.querySelectorAll<HTMLElement>('[data-depth]').forEach(layer => {
+        if (layer.dataset.depth === 'mid' && flatMid()) { layer.style.transform = ''; layer.style.transformOrigin = ''; return; }
         const d = DEPTHS[layer.dataset.depth || ''] ?? 0;
         let left = 0, top = 0;
         for (let n: HTMLElement | null = layer; n && n !== scroller; n = n.offsetParent as HTMLElement | null) {
@@ -46,11 +50,33 @@ export function useDepth(root: React.RefObject<HTMLElement | null>) {
         layer.style.transform = `translateZ(${-d}px) scale(${k.toFixed(4)})`;
       });
     };
+    // The name and the figures sit behind the work and move more slowly, so what's below each
+    // one closes in on it as the page scrolls. Each fades with the gap: whole at rest, gone the
+    // moment the next part reaches it, so text never reads through text.
+    let raf = 0;
+    const fade = () => {
+      raf = 0;
+      const order = ['.mp-far', '.mp-hero', '.mp-pivots', '.mp-grid']
+        .map(q => el.querySelector<HTMLElement>(`:scope > ${q}`)).filter((n): n is HTMLElement => !!n);
+      order.forEach((layer, i) => {
+        if (!layer.matches('.mp-far, .mp-hero')) return;
+        const next = order[i + 1];
+        if (!next) return;
+        const rest = Math.max(8, next.offsetTop - (layer.offsetTop + layer.offsetHeight));
+        const gap = next.getBoundingClientRect().top - layer.getBoundingClientRect().bottom;
+        const o = Math.max(0, Math.min(1, gap / rest));
+        layer.style.opacity = o >= 0.999 ? '' : o.toFixed(3);
+        layer.style.visibility = o <= 0 ? 'hidden' : '';
+      });
+    };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(fade); };
     place();
-    const ro = new ResizeObserver(place);
+    fade();
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    const ro = new ResizeObserver(() => { place(); fade(); });
     ro.observe(scroller);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => { ro.disconnect(); scroller.removeEventListener('scroll', onScroll); cancelAnimationFrame(raf); };
   });
 }
 

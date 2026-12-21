@@ -591,3 +591,6 @@ button.mp-card:focus-visible, a.mp-card:focus-visible { outline: 3px solid var(-
   .mp-board { grid-auto-columns: 82%; scroll-snap-type: x mandatory; }
   .mp-col { scroll-snap-align: start; }
 }
+.mp-sechead { flex-wrap: wrap; }
+.mp-sechead .mp-tools { flex-wrap: nowrap; gap: 6px; }
+@media (max-width: 640px) { .mp-sechead .mp-btn { min-height: 34px; padding: 0 12px; } }
