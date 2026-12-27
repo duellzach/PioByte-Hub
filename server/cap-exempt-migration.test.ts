@@ -24,6 +24,11 @@ async function main() {
   // Snapshot the current team_settings.roles so the test can restore it.
   const before = await storage.getTeamSettings();
   const originalRoles = (before as any).roles;
+  // ...and which of the two migration keys were already claimed.
+  const originalKeys = ((await db.execute(sql`
+    SELECT key FROM schema_migrations
+    WHERE key IN ('coach-role-cap-exempt-default', 'coach-role-cap-exempt-default-v2')
+  `)) as any).rows.map((row: any) => row.key as string);
 
   try {
     // Simulate: an earlier build already claimed the legacy migration key,
@@ -31,6 +36,11 @@ async function main() {
     await db.execute(sql`
       INSERT INTO schema_migrations (key) VALUES ('coach-role-cap-exempt-default')
       ON CONFLICT (key) DO NOTHING
+    `);
+    // `db:ensure` (and any normal boot) has already run the corrective
+    // migration and claimed its key; release it so the call below really runs.
+    await db.execute(sql`
+      DELETE FROM schema_migrations WHERE key = 'coach-role-cap-exempt-default-v2'
     `);
     await db.execute(sql`
       UPDATE team_settings SET roles = '[
@@ -83,6 +93,7 @@ async function main() {
     await db.execute(sql`
       DELETE FROM schema_migrations WHERE key IN ('coach-role-cap-exempt-default', 'coach-role-cap-exempt-default-v2')
     `);
+    for (const key of originalKeys) await storage.markMigrationApplied(key);
   }
 }
 
