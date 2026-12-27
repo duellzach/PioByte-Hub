@@ -42,7 +42,7 @@ try {
   }
   // admin remains checked out and is used only for schema teardown.
   (pool as any).options.options = `-c search_path=${schema}`;
-  await db.insert(users).values([1,7,32,37,42,57,100,101,102,103,104,105,106,107].map(id => ({id, username: `fixture_${id}`, name: `Fixture ${id}`, password: "not-a-login-hash", roles: id === 1 ? ["Coach"] : ["Team Member"]})));
+  await db.insert(users).values([1,201,202,203,204,205,100,101,102,103,104,105,106,107].map(id => ({id, username: `fixture_${id}`, name: `Fixture ${id}`, password: "not-a-login-hash", roles: id === 1 ? ["Coach"] : ["Team Member"]})));
   await db.insert(teamSettings).values({id: 1, timezone: "America/Los_Angeles"});
   const today = localDatePT(new Date(), "America/Los_Angeles");
   await db.insert(scoutEvents).values([
@@ -55,8 +55,8 @@ try {
     {id:700,title:"Synthetic current calendar",startDate:today,type:"competition",scoutEventId:700,createdBy:1},
     {id:701,title:"Unlinked current calendar",startDate:today,type:"competition",createdBy:1},
   ]);
-  check(attendanceMinutes("2026-10-04T15:11:00Z", "2026-10-04T15:11:00Z"), 0, "zero duration is not automatically 15 minutes");
-  check(attendanceMinutes("2026-10-04T14:58:00.230Z", "2026-10-05T00:35:52.663Z"), 585, "existing quarter-hour policy remains unchanged");
+  check(attendanceMinutes("2026-10-04T15:13:00Z", "2026-10-04T15:13:00Z"), 0, "zero duration is not automatically 15 minutes");
+  check(attendanceMinutes("2026-10-04T15:03:00.000Z", "2026-10-05T00:41:00.000Z"), 585, "existing quarter-hour policy remains unchanged");
   assert.throws(() => attendanceMinutes(new Date(), new Date(0))); assertions++;
   assert.throws(() => validateDecisions({}, true)); assertions++;
 
@@ -161,21 +161,22 @@ try {
   await request(`/time-entries/${override.entry.id}`,"PUT",{notes:"New note without changing manual credit"});
   check((await storage.getTimeEntry(override.entry.id))!.roundedMinutes,15,"notes-only edits preserve exceptional manual minutes");
 
-  // Historical cases are synthetic and contain only the investigated time intervals.
+  // Made-up members and times that reproduce the shape of each reviewed case.
+  // Never paste real attendance records here: this repository is public.
   const fixtures = [
-    [2487,37,55,null,"2026-10-04T14:58:00.230Z","2026-10-04T15:15:18.889Z",30],
-    [2489,32,55,null,"2026-10-04T14:59:37.982Z","2026-10-05T00:19:57.348Z",570],
-    [2492,32,null,13,"2026-10-04T15:00:03.191Z","2026-10-05T00:19:46.675Z",570],
-    [2493,42,55,null,"2026-10-04T15:00:18.449Z","2026-10-05T00:50:47.158Z",600],
-    [2494,42,null,13,"2026-10-04T15:00:21.292Z","2026-10-05T00:21:52.264Z",570],
-    [2495,7,55,null,"2026-10-04T15:09:40.640Z","2026-10-05T00:50:43.597Z",585],
-    [2496,7,null,13,"2026-10-04T15:09:44.365Z","2026-10-05T00:49:33.477Z",585],
-    [2499,57,null,13,"2026-10-04T15:11:00.000Z","2026-10-04T15:11:00.000Z",15],
-    [2503,37,null,13,"2026-10-04T15:15:15.805Z","2026-10-05T00:35:52.663Z",570],
-    [2504,57,null,13,"2026-10-04T15:15:55.254Z","2026-10-05T02:20:26.585Z",675],
+    [2487,203,55,null,"2026-10-04T15:03:00.000Z","2026-10-04T15:20:00.000Z",30],
+    [2489,202,55,null,"2026-10-04T15:05:00.000Z","2026-10-05T00:25:00.000Z",570],
+    [2492,202,null,13,"2026-10-04T15:05:20.000Z","2026-10-05T00:24:50.000Z",570],
+    [2493,204,55,null,"2026-10-04T15:06:00.000Z","2026-10-05T00:55:00.000Z",600],
+    [2494,204,null,13,"2026-10-04T15:06:10.000Z","2026-10-05T00:26:00.000Z",570],
+    [2495,201,55,null,"2026-10-04T15:12:00.000Z","2026-10-05T00:54:00.000Z",585],
+    [2496,201,null,13,"2026-10-04T15:12:05.000Z","2026-10-05T00:53:00.000Z",585],
+    [2499,205,null,13,"2026-10-04T15:13:00.000Z","2026-10-04T15:13:00.000Z",15],
+    [2503,203,null,13,"2026-10-04T15:19:55.000Z","2026-10-05T00:41:00.000Z",570],
+    [2504,205,null,13,"2026-10-04T15:20:00.000Z","2026-10-05T02:25:00.000Z",675],
   ].map(([id,userId,calendarEventId,scoutEventId,checkInAt,checkOutAt,roundedMinutes])=>({id:Number(id),userId:Number(userId),calendarEventId:calendarEventId as number|null,scoutEventId:scoutEventId as number|null,checkInAt:new Date(checkInAt as string),checkOutAt:new Date(checkOutAt as string),roundedMinutes:Number(roundedMinutes),kind:"competition",status:"completed",checkOutConfirmedBy:1}));
   await db.insert(timeEntries).values(fixtures);
-  await db.insert(timeEntryTaskSegments).values({entryId:2496,userId:7,startedAt:fixtures[6].checkInAt,endedAt:fixtures[6].checkOutAt,minutes:580});
+  await db.insert(timeEntryTaskSegments).values({entryId:2496,userId:201,startedAt:fixtures[6].checkInAt,endedAt:fixtures[6].checkOutAt,minutes:580});
   for (const departure of ["calendar","scout"] as const) for (const switchChoice of ["preserve","merge"] as const) for (const zero of ["keep","remove"] as const) {
     const decisions={departure,switch:switchChoice,zero};
     const changes=firstChanceChanges(fixtures,decisions);
@@ -215,10 +216,10 @@ try {
   check((await storage.getTimeEntry(2496))!.status,"rejected","reading all entries after repair cannot revive duplicates");
   check((await request("/competition-checkins/2496/approve","POST",{})).status,409,"dedicated approval cannot revive repaired duplicates");
   check((await request("/competition-checkins/2496","DELETE")).status,409,"reviewed duplicate history cannot be deleted");
-  const [signup7]=await db.select().from(eventSignups).where(eq(eventSignups.userId,7));
-  check((await request(`/signups/${signup7.id}/attendance`,"PATCH",{checkedOutAt:"2026-10-05T00:50:43.597Z",reason:"Reviewed unchanged departure time"})).status,200,"roster edits address the surviving visit");
+  const [signup201]=await db.select().from(eventSignups).where(eq(eventSignups.userId,201));
+  check((await request(`/signups/${signup201.id}/attendance`,"PATCH",{checkedOutAt:"2026-10-05T00:54:00.000Z",reason:"Reviewed unchanged departure time"})).status,200,"roster edits address the surviving visit");
   check((await storage.getTimeEntry(2496))!.status,"rejected","roster edits cannot revive rejected duplicate");
-  check((await request("/calendar/55/signups")).body.find((s:any)=>s.userId===7).clockedMinutes,585,"roster totals count only surviving credit");
+  check((await request("/calendar/55/signups")).body.find((s:any)=>s.userId===201).clockedMinutes,585,"roster totals count only surviving credit");
   const audited = await storage.getTimeEntryAudit(2493);
   check(audited.find(a=>a.actionType==="first_chance_correction")!.newValues!.reason,applyBody.reason,"correction records authenticated coach's explanation");
   check((await request("/competition-attendance/first-chance/preview")).body.cases.find((c:any)=>c.key==="departure").entries[0].roundedMinutes,600,"original conflicting credit remains visible after correction");
